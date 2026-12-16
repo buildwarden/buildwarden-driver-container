@@ -16,7 +16,7 @@ import (
 )
 
 // BugURL is where the driver's defects are reported.
-const BugURL = "https://github.com/buildwarden/buildwarden/issues/new"
+const BugURL = "https://github.com/buildwarden/buildwarden-driver-container/issues/new"
 
 // Driver is the container driver as the kit runs it
 // (specs/driver-contract/v1.md): cmd/warden-driver-container's main is

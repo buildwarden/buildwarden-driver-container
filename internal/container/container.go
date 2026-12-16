@@ -745,7 +745,7 @@ func (b *build) buildRelayFromSource() error {
 		return fmt.Errorf(
 			"error creating relay image dir: %w", err)
 	}
-	if err := goBuildLinux("./cmd/relay", filepath.Join(tmpBase, "relay")); err != nil {
+	if err := goBuildLinux(relayPackage, filepath.Join(tmpBase, "relay")); err != nil {
 		return err
 	}
 
@@ -798,7 +798,7 @@ func (b *build) buildWardenIO() error {
 			}
 		}
 	}
-	return goBuildLinux("./cmd/warden-io", dest)
+	return goBuildLinux(executorPackage, dest)
 }
 
 // executorStagePath is warden-io, the one file the build container receives

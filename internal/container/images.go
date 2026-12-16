@@ -11,8 +11,6 @@ import (
 	"runtime"
 
 	"github.com/lesiw/ctrctl"
-
-	"github.com/buildwarden/buildwarden/driver"
 )
 
 // The holder and the iptables sidecar are trusted code: the holder runs before
@@ -73,7 +71,7 @@ func (b *build) buildHolderImage() (string, error) {
 		return "", err
 	}
 	bin := filepath.Join(dir, "warden-pause-"+runtime.GOARCH)
-	if err := goBuildLinux("./cmd/warden-pause", bin); err != nil {
+	if err := goBuildLinux(holderPackage, bin); err != nil {
 		return "", err
 	}
 	data, err := os.ReadFile(bin)
@@ -114,10 +112,11 @@ func contentHash(parts ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// goBuildLinux cross-compiles a package of this module for Linux on the host's
-// architecture (development builds).
+// goBuildLinux cross-compiles a package for Linux on the host's architecture
+// (development builds), in the driver's source tree: one of this module's,
+// or one of the kit's at the version go.mod pins.
 func goBuildLinux(pkg, out string) error {
-	root, err := driver.ModuleRoot()
+	root, err := sourceRoot()
 	if err != nil {
 		return fmt.Errorf("building %s from source: %w", pkg, err)
 	}

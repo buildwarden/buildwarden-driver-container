@@ -220,3 +220,12 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("describe %+v", d)
 	}
 }
+
+// describe sends a defect's report to this repository's issues, where the
+// driver is developed.
+func TestDescribeBugURL(t *testing.T) {
+	want := "https://github.com/buildwarden/buildwarden-driver-container/issues/new"
+	if got := Driver().Describe.BugURL; got != want {
+		t.Errorf("bug_url %q, want %q", got, want)
+	}
+}
