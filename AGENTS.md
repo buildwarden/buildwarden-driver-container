@@ -1,32 +1,82 @@
 # AGENTS.md
 
-Context for AI agents working in this repository.
+Context for AI agents working in this repository. It is a map, not a
+rulebook: each rule lives in one of the places it points to.
 
-This is the BuildWarden container driver (`buildwarden/buildwarden-driver-container`), a component of the
-componentization program. Its design, and the standards it follows until it
-has its own, live in
-[`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden):
+This is the BuildWarden container driver's repository
+(`buildwarden/buildwarden-driver-container`), a component of the
+componentization program. It holds `warden-driver-container`, the driver
+`warden` runs by default: its own binary, speaking the driver contract
+(seam 9), built on the kit, the packages of `github.com/buildwarden/buildwarden`
+it imports at the commit `go.mod` pins. It moved here from
+`buildwarden/buildwarden`, whose copy is frozen: the driver is developed here.
 
-- the program: `docs/design/componentization.md` and
-  `docs/design/program-north-star.md`;
-- the standards: `docs/development/README.md`;
-- the Loop Contract (LOOP-01 to LOOP-09), the rules the development loop runs
-  under in every repository it works in: `docs/development/loop-contract.md`,
-  until it moves to
-  [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow), the
-  loop's repository.
+## Where things are
 
-How work is designed, queued, reviewed and merged here is `LOOP.md` in
-[`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow);
-this repository's profile under it is [`loop-profile.yaml`](loop-profile.yaml).
-Before pushing, run `make lint` and `make test`.
+| You need | Read |
+|---|---|
+| What a user sees: the runtime and its selection, finch's VM, concurrent builds, the messages, building from source, `bug_url` | [`docs/guide.md`](docs/guide.md) |
+| How the driver works, as pseudocode | [`docs/how-it-works.md`](docs/how-it-works.md) |
+| The commands | `make build` (`dist/warden-driver-container`), `make warden` (`dist/warden` at the pin), `make driver-conformance`, `make test`, `make lint`, `make tidy`, `make clean`; [`Makefile`](Makefile), and the guide's "Building from source" |
+| The code | [`internal/container`](internal/container) (the driver; its support images' Containerfiles under `images/`), [`cmd/warden-driver-container`](cmd/warden-driver-container) (its `main`, and the contract's static tier as a test), [`cmd/warden-pause`](cmd/warden-pause) (the namespace holder's program) |
+| The driver contract, the bootstrap model and the standards (GLOBAL-, UX-, TEST-, BOOT-, FLOW- rules), until they move here; the paths the code's comments name (`specs/`, `docs/development/`) are there | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden): `specs/driver-contract/v1.md`, `docs/development/` |
+| The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
+| How work is designed, queued, reviewed and merged | `LOOP.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow); this repository's profile is [`loop-profile.yaml`](loop-profile.yaml) |
 
 ## Working here
 
-- `program/componentization` is the program trunk. It is not a trunk: it moves only by
-  merged pull requests, and no agent pushes to it directly, force-pushes it or
-  deletes it.
-- Never push `main`, force-push, or delete a remote branch (FLOW-16, FLOW-17).
-- Agent sessions are recorded only to `buildwarden/buildwarden-sessions` (FLOW-18):
-  `.entire/settings.json` names it, and the `sessions-private` check enforces
-  it.
+- `program/componentization` is the program trunk. It moves only by merged
+  pull requests: no agent pushes to it, force-pushes it or deletes it, and
+  the same holds for `main`. No agent creates a tag.
+- Before pushing: `make lint` (and `GOOS=darwin make lint`, `GOOS=windows
+  make lint` for the build-tagged files you touched) and `make test`. `make
+  test` runs the contract's static tier against the driver, with a fake
+  runtime and with none; CI also runs the suite's lifecycle tier with Docker.
+- The kit pin is one commit of `buildwarden/buildwarden`, moved by one
+  ordinary change: `go get github.com/buildwarden/buildwarden@<commit>`, then
+  `make tidy`. `go.mod` names the relay, the executor, `warden` and
+  `driver-conformance` as tools, so all of them build at that pin. A package
+  the driver needs that the kit does not export is a change to
+  `buildwarden/buildwarden` first.
+- A change to the driver's flow updates `docs/how-it-works.md`, and one to
+  what a user sees updates `docs/guide.md`, in the same change (FLOW-15,
+  UX-01).
+- The holder and the iptables sidecar are trusted code (the holder runs
+  before isolation, the sidecar `--privileged`), and a dev driver compiles
+  and runs code from its source tree: a change under the profile's
+  `triggers.security` is Jeff's review.
+- Agent sessions are recorded only to `buildwarden/buildwarden-sessions`
+  (FLOW-18): `.entire/settings.json` names it, and the `sessions-private`
+  check enforces it.
+
+## How each host validates
+
+A native session works in the item's worktree, at the pushed head, with no
+other `warden-driver-container` on `PATH`. It first runs `make build` and
+`make warden` there, and `make build` in a `buildwarden/buildwarden` worktree
+at the kit pin (`go list -m github.com/buildwarden/buildwarden` names it), for
+the cases that compare with the frozen copy. The cases are the item's
+design's "Tests"; every command, exit code and line of evidence is recorded.
+
+- **`macos-finch`**: finch with its VM running (the profile's check). The
+  driver's cases: `dist/warden driver list` and `doctor`; a default build
+  that fetches over HTTPS, its ledger verified and its `driver.json` naming
+  the driver found beside warden; `warden shell` under `script(1)` and its
+  exit codes; `relay_image = "dev"` and a relay image that cannot be pulled;
+  SIGINT, SIGTERM and the driver or warden killed mid-build, leaving nothing
+  that `warden clean` does not remove; runtime selection by `--runtime`,
+  `WARDEN_CTR_CLI` and `[driver.container] cli`, and finch's VM stopped with
+  `start_finch_vm` true and false; and `make driver-conformance
+  DRIVER_CONFORMANCE_FLAGS="--driver-arg=--runtime=finch --base-image
+  alpine:3.20 --skip shell"`.
+- **`container-any`**: the machine's own runtime, docker or podman (`.exe`
+  names on Windows): `driver list` and `doctor`, a default build, the
+  interruptions (on Windows, Ctrl-C and the driver or warden killed), and
+  `make driver-conformance` with that runtime and `--skip shell`.
+
+On either host, a case run again with buildwarden's warden and driver at the
+pin gives the same outcome and messages, apart from paths, build IDs,
+digests and the bug address. A case that cannot run (no runtime, a stopped
+VM the case does not start) gives the step back with the reason; the session
+changes nothing on the machine but the runtime's containers, networks and
+images that the cases make and `warden clean` removes.
