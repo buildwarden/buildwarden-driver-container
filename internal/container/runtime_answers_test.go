@@ -258,7 +258,7 @@ func doctorSays(t *testing.T) (string, error) {
 	t.Helper()
 	_, out, err := callContainer(t, drivercmd.CmdDoctor,
 		&drivercmd.Request{Contract: 1, Args: []string{}})
-	return out, err
+	return withoutLinkLines(out), err
 }
 
 // Doctor detects as the build does, with answerTimeout per candidate: with

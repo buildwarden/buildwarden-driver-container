@@ -6,6 +6,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,10 +26,16 @@ type subnet struct {
 // The runtime calls the allocation makes, as variables so that tests can put
 // a fake runtime in their place.
 var (
-	// networkCreate creates a bridge network called name on cidr.
+	// networkCreate creates a bridge network called name on cidr, with IPv6
+	// off: docker and podman are told so, whatever their defaults say;
+	// finch's networks have IPv6 only when asked. The check sees either.
 	networkCreate = func(cidr, name string) error {
-		_, err := ctrctl.NetworkCreate(
-			&ctrctl.NetworkCreateOpts{Driver: "bridge", Subnet: cidr}, name)
+		args := []string{"network", "create", "--driver", "bridge", "--subnet", cidr}
+		if filepath.Base(ctrctl.Cli[0]) != "finch" {
+			args = append(args, "--ipv6=false")
+		}
+		args = append(append(args, faultNetworkArgs()...), name)
+		_, err := runCLI(args...)
 		return err
 	}
 	// networkRm removes the network called name.
