@@ -33,11 +33,16 @@ driver-conformance:
 # The build link's native cases (DRV-83; docs/guide.md, "The build link"):
 # real builds with the host's runtime, RUNTIME when set (finch, podman or
 # docker), else the one warden doctor names. Evidence goes to BUILD_LINK_OUT,
-# by default dist/build-link/<UTC time>. It needs no driver on PATH.
+# by default dist/build-link/<UTC time>. It needs no driver on PATH. The
+# program exits 0 when every case passes, 1 when one fails, 3 when none fails
+# but one was not run, and 2 when it cannot start; it is built and run rather
+# than go run, which turns every failure into 1, so make's "Error <code>"
+# line names its code.
 RUNTIME ?=
 BUILD_LINK_OUT ?=
 build-link: build warden
-	go run ./tools/build-link -runtime "$(RUNTIME)" -out "$(BUILD_LINK_OUT)"
+	go build -o dist/build-link-cases$(EXE) ./tools/build-link
+	dist/build-link-cases$(EXE) -runtime "$(RUNTIME)" -out "$(BUILD_LINK_OUT)"
 
 test:
 	go test ./...

@@ -6,10 +6,12 @@
 // built with the tag buildlinkfault beside warden, under
 // dist/build-link-fault, one fault (WARDEN_BUILDLINK_FAULT) per build.
 //
-// It prints one line per case, "<case id> <what> : pass|fail|not run", writes
-// each case's commands, exit codes and output under -out, and exits 0 when
-// no case failed, 1 otherwise. A case it cannot run here (shell mode with no
-// script(1), a fault this kernel cannot show) is "not run", with the reason.
+// It prints one line per case, "<case id> <what> : pass|fail|not run (<why>)",
+// writes each case's commands, exit codes and output under -out, and exits 0
+// when every case passed, 1 when a case failed, 3 when none failed but one
+// was not run, and 2 when it could not start. A case it cannot run here
+// (shell mode with no script(1), a fault this kernel cannot show) is "not
+// run", with the reason: it is not a pass, so the run is given back.
 package main
 
 import (
@@ -47,7 +49,8 @@ type run struct {
 	warden  string // dist/warden
 	fault   string // dist/build-link-fault/warden
 	ctx     string // the build context: the probe, and a Containerfile per build
-	failed  bool
+	failed  bool   // a case failed
+	notRun  bool   // a case could not run here
 	results *os.File
 }
 
@@ -65,9 +68,19 @@ func main() {
 	r.case4()
 	r.results.Close() //nolint:errcheck
 	fmt.Printf("evidence: %s\n", r.out)
-	if r.failed {
-		os.Exit(1)
+	os.Exit(r.exitCode())
+}
+
+// exitCode is 1 when a case failed, else 3 when a case was not run, else 0:
+// a case not run is neither a pass nor a fail.
+func (r *run) exitCode() int {
+	switch {
+	case r.failed:
+		return 1
+	case r.notRun:
+		return 3
 	}
+	return 0
 }
 
 // setup checks that warden finds this tree's driver, builds the probe and
@@ -205,7 +218,7 @@ func (r *run) report(id, what string, problems []string, notRun string) {
 	verdict := "pass"
 	switch {
 	case notRun != "":
-		verdict = "not run (" + notRun + ")"
+		verdict, r.notRun = "not run ("+notRun+")", true
 	case len(problems) > 0:
 		verdict, r.failed = "fail", true
 	}
