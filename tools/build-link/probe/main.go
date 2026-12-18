@@ -230,8 +230,11 @@ func resolverCheck() string {
 	return "silent"
 }
 
+// fetch GETs url directly, never through a proxy the environment names: the
+// relay is the path under test.
 func fetch(url string) string {
-	c := http.Client{Timeout: 30 * time.Second}
+	c := http.Client{Timeout: 30 * time.Second,
+		Transport: &http.Transport{Proxy: nil}}
 	resp, err := c.Get(url)
 	if err != nil {
 		return "error"

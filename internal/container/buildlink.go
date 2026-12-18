@@ -93,8 +93,9 @@ var relayRefused = []string{"0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8",
 // relayNamespaceScript bounds the relay's egress (GUEST-46 makes it the
 // driver's in container mode), in the relay container's namespace, before
 // relay-started: loopback, replies and its own resolvers on port 53 are
-// accepted; new connections to relayRefused are dropped; the rest, the
-// internet, is the relay's. The runtime's own rules there (docker's resolver)
+// accepted; new connections to relayRefused are rejected, so the relay
+// answers such a request at once (502), as a host-mode relay does; the
+// rest, the internet, is the relay's. The runtime's own rules there (docker's resolver)
 // are kept: the relay resolves through them. It prints the namespace's dump,
 // which the check compares with.
 func relayNamespaceScript() string {
@@ -105,7 +106,7 @@ for ns in $(awk '$1 == "nameserver" && $2 !~ /:/ { print $2 }' /etc/resolv.conf)
   iptables -A OUTPUT -d "$ns" -p tcp --dport 53 -j ACCEPT
 done
 for n in ` + strings.Join(relayRefused, " ") + `; do
-  iptables -A OUTPUT -d "$n" -j DROP
+  iptables -A OUTPUT -d "$n" -j REJECT
 done
 ` + dumpScript
 }

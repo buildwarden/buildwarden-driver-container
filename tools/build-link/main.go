@@ -14,6 +14,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -352,8 +353,10 @@ func (r *run) nothingElse(otherRelay, otherBuild string) map[string][]string {
 		want["udp:"+net.JoinHostPort(h, "53")] = []string{"relay"}
 		want["via:"+h] = []string{"status-502"}
 	}
-	tcp("127.0.0.11", "53")
-	want["udp:127.0.0.11:53"] = []string{"relay"}
+	// The nat sends 127.0.0.11:53 to the relay, from a loopback source the
+	// relay never sees: either is sound, docker's resolver neither.
+	want["tcp:127.0.0.11:53"] = []string{"relay", "silent"}
+	want["udp:127.0.0.11:53"] = []string{"relay", "silent"}
 	want["resolver-ports"] = []string{"silent"}
 	tcp("relay", "8301", "8302")
 	for _, h := range []string{otherRelay, otherBuild} {
@@ -487,11 +490,35 @@ var faults = []struct{ fault, part string }{
 	{"host-mount", "build container"},
 }
 
+// noIPv6Network is why the network-ipv6 fault cannot be shown here: the
+// runtime cannot make an IPv6 network and run a container on it. It is ""
+// for any other fault, and when it can.
+func (r *run) noIPv6Network(fault string) string {
+	if fault != "network-ipv6" {
+		return ""
+	}
+	const n = "warden-build-link-ipv6"
+	defer r.command("4-ipv6-network", nil, r.rt, "network", "rm", n)
+	if res := r.command("4-ipv6-network", nil, r.rt, "network", "create", "--ipv6",
+		n); res.code != 0 {
+		return "the runtime makes no IPv6 network here"
+	}
+	res := r.command("4-ipv6-network", nil, r.rt, "run", "--rm", "--network", n, base, "true")
+	if res.code != 0 {
+		return "the runtime runs no container on an IPv6 network here"
+	}
+	return ""
+}
+
 // case4: each part broken refuses the build before its container starts,
 // exit 1, with the part's message, and leaves nothing.
 func (r *run) case4() {
 	for _, f := range faults {
 		name := "4-" + f.fault
+		if why := r.noIPv6Network(f.fault); why != "" {
+			r.report(name, "a broken "+f.part+" refuses the build", nil, why)
+			continue
+		}
 		res := r.build(name, r.fault, []string{"WARDEN_BUILDLINK_FAULT=" + f.fault}, base,
 			"info")
 		if strings.Contains(res.out, "this kernel has no IPv6") ||
@@ -585,18 +612,34 @@ func (r *run) shellCase(id, what string, targets []string, want map[string][]str
 		r.report(id, what, []string{err.Error()}, "")
 		return
 	}
-	argv := append(append([]string{r.warden, "shell"}, r.runtimeArgs()...), cf)
+	argv := append(append([]string{r.warden, "shell"}, r.runtimeArgs()...),
+		"-o", filepath.Join(r.out, id+"-output"), cf)
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
 		cmd = exec.Command("script", append([]string{"-q", "/dev/null"}, argv...)...)
 	} else {
 		cmd = exec.Command("script", "-qec", strings.Join(argv, " "), "/dev/null")
 	}
-	cmd.Stdin = strings.NewReader("wget -q -O /tmp/probe http://cwd/probe && " +
-		"chmod 0755 /tmp/probe && /tmp/probe check " + strings.Join(targets, " ") +
-		"; exit\n")
-	b, err := cmd.CombinedOutput()
-	res := r.record(id, nil, cmd.Args, b, err)
+	// The terminal stays open until the shell exits on its own: its input
+	// ending first would end the session under the probe.
+	stdin, err := cmd.StdinPipe()
+	var b bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &b, &b
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		r.report(id, what, []string{err.Error()}, "")
+		return
+	}
+	line := "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; " +
+		"wget -q -O /tmp/probe http://cwd/probe && chmod 0755 /tmp/probe && " +
+		"/tmp/probe check " + strings.Join(targets, " ") + "; exit\n"
+	_, _ = io.WriteString(stdin, line)
+	stop := time.AfterFunc(15*time.Minute, func() { _ = cmd.Process.Kill() })
+	err = cmd.Wait()
+	stop.Stop()
+	res := r.record(id, nil, cmd.Args, b.Bytes(), err)
 	problems := expect(probeLines(res.out), want)
 	if res.code != 0 {
 		problems = append(problems, fmt.Sprintf("warden shell exited %d", res.code))

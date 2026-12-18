@@ -69,7 +69,8 @@ the engine (probe of run, run, doctor; not clean, reap, attach):
     unix://, npipe://, fd://, or ssh/tcp/http(s) to loopback -> local
     anything else, or no endpoint -> fixable "build link: engine: the
     <rt> engine is at <endpoint> (<source>), not on this machine"; the
-    probe fails before any output directory; doctor is blocked
+    probe fails before any output directory; doctor is blocked, a named
+    runtime's engine checked before its version query
     doctor prints, after the runtime's line, "build link: engine: sound
     (<endpoint>)" and, for each part below, "build link: <part>: made by
     each build and checked before it starts"
@@ -94,7 +95,7 @@ isolate the relay:
     run --rm --privileged warden-netns       # in the relay's namespace:
         --network container:<relay>          # IPv6 off, ip6tables DROP; out:
                                              # loopback, replies, 53 to its
-                                             # resolv.conf's nameservers; DROP
+                                             # resolv.conf's nameservers; REJECT
                                              # loopback elsewhere, 0/8, RFC 1918,
                                              # 169.254/16, 224.0.0/24,
                                              # 100.100.100.200, 100.64.87.0/24;

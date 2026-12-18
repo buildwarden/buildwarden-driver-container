@@ -213,6 +213,15 @@ func TestRemoteEngineRefusedByTheProbeAndDoctor(t *testing.T) {
 	if res != nil && !res.Blocked && strings.Contains(dout, "ok") {
 		t.Errorf("doctor = %+v, %q; want blocked", res, dout)
 	}
+	// A remote engine that does not answer is refused as remote, not
+	// reported as a runtime that is not running: its version is not asked.
+	log = dockerOnPath(t, `"version --format") exit 1 ;;`)
+	_, _, err = callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{Contract: 1,
+		Args: []string{"--runtime=docker"}})
+	wantLinkError(t, err, partEngine, "tcp://build.example:2376", "unset DOCKER_HOST")
+	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "version") {
+		t.Errorf("doctor asked a remote engine %q", calls)
+	}
 }
 
 // doctor reports the engine as sound and every part made per build as
@@ -264,14 +273,14 @@ func TestRelayNamespaceScript(t *testing.T) {
 		"-A OUTPUT -o lo -j ACCEPT", "--ctstate ESTABLISHED -j ACCEPT",
 		`-d "$ns" -p udp --dport 53 -j ACCEPT`, "10.0.0.0/8", "172.16.0.0/12",
 		"192.168.0.0/16", "169.254.0.0/16", "100.100.100.200/32", "100.64.87.0/24",
-		`-d "$n" -j DROP`, dumpScript} {
+		`-d "$n" -j REJECT`, dumpScript} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the relay namespace's script lacks %q", want)
 		}
 	}
 	// The resolvers are accepted before the refused blocks: podman's is the
 	// build network's gateway.
-	if strings.Index(s, "--dport 53") > strings.Index(s, "-j DROP") {
+	if strings.Index(s, "--dport 53") > strings.Index(s, "-j REJECT") {
 		t.Error("the relay's resolvers come after the refused blocks")
 	}
 }
