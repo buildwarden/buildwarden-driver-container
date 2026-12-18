@@ -413,7 +413,9 @@ func readTestdata(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	// The dumps are Linux tools' output; a Windows checkout may give them
+	// CRLF line ends, which the tests' edits of a dump would not match.
+	return strings.ReplaceAll(string(b), "\r\n", "\n")
 }
 
 // A namespace read as the sidecar left it is sound; a rule added or gone,
