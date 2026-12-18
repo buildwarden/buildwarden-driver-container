@@ -7,7 +7,7 @@ GOLANGCI_LINT ?= golangci-lint
 # by its .exe name; go env GOEXE follows GOOS, so a cross-build gets none.
 EXE := $(shell go env GOEXE)
 
-.PHONY: build warden driver-conformance test lint tidy clean
+.PHONY: build warden driver-conformance build-link test lint tidy clean
 
 # dist/warden-driver-container: the driver, for the host.
 build:
@@ -29,6 +29,15 @@ driver-conformance:
 	go build -o dist/driver-conformance$(EXE) \
 		github.com/buildwarden/buildwarden/conformance/driver/cmd/driver-conformance
 	dist/driver-conformance$(EXE) --driver $(DRIVER) $(DRIVER_CONFORMANCE_FLAGS)
+
+# The build link's native cases (DRV-83; docs/guide.md, "The build link"):
+# real builds with the host's runtime, RUNTIME when set (finch, podman or
+# docker), else the one warden doctor names. Evidence goes to BUILD_LINK_OUT,
+# by default dist/build-link/<UTC time>. It needs no driver on PATH.
+RUNTIME ?=
+BUILD_LINK_OUT ?=
+build-link: build warden
+	go run ./tools/build-link -runtime "$(RUNTIME)" -out "$(BUILD_LINK_OUT)"
 
 test:
 	go test ./...

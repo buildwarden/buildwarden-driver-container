@@ -8,10 +8,11 @@ drivers. [How it works](how-it-works.md) has the driver's flow as pseudocode.
 
 `--driver container` (default)
 
-The container driver runs builds in an unprivileged OCI container on an
-isolated Docker network. The relay runs as a sidecar container, and iptables
-rules are applied by an init-container that shares the build container's
-network namespace.
+The container driver runs builds in an unprivileged OCI container on a
+network of its own. The relay runs as a sidecar container, and a privileged
+init container applies the rules of the build's and the relay's network
+namespaces. Each build checks its [build link](#the-build-link) before it
+starts.
 
 ## Requirements
 
@@ -53,9 +54,11 @@ another program. `warden` runs the runtime by that name, looked up on
 is set up outside `warden`:
 
 - A runtime installed outside `PATH`: add its directory to `PATH`.
-- A remote daemon or a context other than the default: set the runtime's
-  own variables (`DOCKER_HOST`, `DOCKER_CONTEXT`, `CONTAINER_HOST`) in the
-  environment `warden` runs in. The runtime inherits them.
+- A context or connection other than the default: set the runtime's own
+  variables (`DOCKER_CONTEXT`, `DOCKER_HOST`, `CONTAINER_CONNECTION`,
+  `CONTAINER_HOST`) in the environment `warden` runs in. The runtime
+  inherits them. They must select an engine on this machine: a remote one
+  is refused ([The build link](#the-build-link)).
 
 Any other value in effect stops `build`, `shell`, `doctor` and `clean`
 before anything is run, with an error that says where the value is set and
@@ -107,10 +110,14 @@ precedence, the commands that check the value and the error.
 ## How It Works
 
 - Uses your Dockerfile/Containerfile as the build specification
-- The relay container intercepts all network traffic (MITM proxy + DNS)
-- The build container has no `CAP_NET_ADMIN` — it cannot modify its own
-  network rules
-- Network isolation is enforced via iptables in a one-shot init container
+- The relay container answers all of the build's network traffic (MITM
+  proxy and DNS), and reaches only what a host-mode relay reaches
+- The build container has no `CAP_NET_ADMIN` and no `CAP_NET_RAW`, and runs
+  with no-new-privileges: it cannot change its network rules or go around
+  them
+- The rules of both namespaces are applied by a one-shot init container, and
+  each build checks them, with the rest of its build link, before it starts
+  ([The build link](#the-build-link))
 
 ## Concurrent builds on one runtime
 
@@ -137,6 +144,81 @@ Neither line needs any action: the build goes on. If all 32 blocks are taken,
 the build fails with `no available /29 subnet in 100.64.87.0/24` and the fix:
 run `warden clean` to remove leftover networks of builds that are no longer
 running.
+
+## The build link
+
+The build link is the only network path of a build: from the build to its
+relay, and from the relay out (BuildWarden's driver contract, DRV-79 to
+DRV-83). Every configuration of this driver keeps it **by configuration**
+(DRV-80), and no setting changes that. A configuration is a runtime on a
+host system: finch on macOS, Windows (its VM) and Linux; Docker Desktop on
+macOS and Windows, and docker on Linux, rootful or rootless; podman machine
+on macOS and Windows, and podman on Linux, rootful or rootless. In each, the
+build's network is a bridge the runtime makes on its host, and the link
+holds because of the rules the driver puts in the build's and the relay's
+namespaces and the settings it creates them with.
+
+Its parts, and what each build checks of them before its build container
+starts:
+
+| Part | Sound when |
+|---|---|
+| `engine` | the runtime's engine is on this machine: a unix socket or a named pipe, or ssh or tcp to a loopback address (podman machine, a VM here). It is the endpoint the runtime resolves: docker's `DOCKER_HOST`, else `DOCKER_CONTEXT` or its current context; podman's `CONTAINER_HOST`, else `CONTAINER_CONNECTION` or its default connection (on Linux, podman itself with neither set); finch is always local |
+| `build network` | `warden-<id>` has the build's /29, no IPv6, and no member but the build's namespace holder and relay |
+| `build namespace` | the holder's namespace has exactly the driver's rules, in both netfilter backends (legacy and nftables), and IPv6 off: the rules the runtime put there are removed; DNS, HTTP and HTTPS to any address go to the relay; the build reaches only the relay's ports 53, 80, 443 and 8300 and its own loopback (not docker's resolver on 127.0.0.11); nothing reaches the build unasked |
+| `build container` | the runtime created it as asked, whatever its defaults add: without `NET_RAW` or `NET_ADMIN`, not privileged, with no-new-privileges, sharing no namespace with the host, with no mount but its image's own volumes, and no device |
+| `relay namespace` | the relay's namespace has exactly the driver's rules and IPv6 off: the relay reaches name servers of its own `resolv.conf` on port 53, and never loopback elsewhere, private or link-local addresses, the cloud metadata addresses, or `100.64.87.0/24` (every build's network) |
+
+The check uses the build's own privilege, the runtime's engine, through
+which the driver already runs its privileged init container, so it sees
+every part: it reads both namespaces with that image and the network and
+the container through the runtime's inspect. `warden doctor` needs no more
+than that either.
+
+The first unsound part stops the build or shell before the build container
+starts, with exit 1, and everything the build made is removed:
+
+```text
+[warden] ERROR: build link: <part>: <what is wrong>
+  To fix: <the fix>
+```
+
+| Part | What is wrong | The fix |
+|---|---|---|
+| `engine` | `the <runtime> engine is at <endpoint> (<where it came from>), not on this machine` | `use an engine on this machine: <unset the variable, or select a local context or connection>` |
+| `build network` | `network warden-<id> has <IPv6 enabled \| subnet <s> \| member <name>>` | for IPv6 and the subnet, `the runtime changed what warden asked for; check its network defaults`; for a member, `remove <name> from the network; warden clean removes a build's leftovers` |
+| `build namespace`, `relay namespace` | `<the namespace> <has IPv6 enabled \| has a rule warden did not add: <rule> \| lacks a rule warden added: <rule>>` | `stop what adds rules to containers' namespaces; warden doctor checks the runtime` |
+| `build container` | `the runtime created warden-build-<id> with <capability NET_RAW \| mount <src> on <dst> \| device <d> \| <ns> namespace shared \| privileged \| no-new-privileges off>` | `remove the runtime default that adds it (podman: containers.conf, [containers])` |
+
+The `engine` error comes before anything is created, with no output
+directory. `warden doctor` reports each part after the runtime's line, and
+is blocked by a remote engine:
+
+```text
+build link: engine: sound (unix:///var/run/docker.sock)
+build link: build network: made by each build and checked before it starts
+build link: build namespace: made by each build and checked before it starts
+build link: build container: made by each build and checked before it starts
+build link: relay namespace: made by each build and checked before it starts
+```
+
+**Reach between bridges is left to the runtime and its operator.** Neither
+the build nor its relay reaches any other network. What the driver does not
+change or check is whether another container on the same runtime, one that
+is not a build, reaches a build's relay on its guest ports; what such a
+container sends there, the relay records as the build's. docker isolates
+bridges from one another by default, finch through nerdctl's isolation
+plugin, and podman only for networks created with its `isolate` option.
+Those rules are in each runtime's firewall, inside its VM on macOS and
+Windows, in a form each version changes. Run no other workload beside
+builds on a runtime that does not isolate them.
+
+**Natively validated:** finch on macOS, podman machine on Windows, and
+docker and podman on Linux, rootful and rootless. Docker Desktop, podman
+machine on macOS, and finch on Windows and on Linux are supported by the
+same driver but not natively validated. `make build-link`
+([Building from source](#building-from-source)) runs the validation's cases
+on a host.
 
 ## Examples
 
@@ -396,6 +478,7 @@ In this repository (`EXE` is `.exe` on Windows):
 | `make build` | `dist/warden-driver-container$(EXE)`, version `dev` |
 | `make warden` | `dist/warden$(EXE)`, built without cgo from the BuildWarden version `go.mod` pins |
 | `make driver-conformance [DRIVER=...] [DRIVER_CONFORMANCE_FLAGS=...]` | builds `dist/driver-conformance$(EXE)` at the same pin and runs it against `DRIVER`, by default `dist/warden-driver-container$(EXE)`, its exit code passed on; with no flags it is the qualification tier |
+| `make build-link [RUNTIME=<finch\|docker\|podman>] [BUILD_LINK_OUT=<dir>]` | builds both and runs the [build link](#the-build-link)'s cases with the host's runtime (`RUNTIME`, else the one a build would use): one line per case, `<case> <what> : pass\|fail\|not run (<why>)`, the evidence under `BUILD_LINK_OUT` (default `dist/build-link/<UTC time>/`); exit 0 when no case fails, 1 otherwise. It refuses to run with a `warden-driver-container` on `PATH` |
 | `make test`, `make lint`, `make tidy`, `make clean` | the tests, the linters, `go mod tidy`, and removing `dist/` |
 
 `warden` finds a driver on `PATH` first, then beside itself, so `make build`

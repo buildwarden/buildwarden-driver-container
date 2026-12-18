@@ -107,8 +107,28 @@ jobs:
           DRIVER_CONFORMANCE_FLAGS="--driver-arg=--runtime=docker
           --base-image alpine:3.20 --skip shell --skip exited"
 
+  # The build link's cases (make build-link; docs/guide.md, "The build
+  # link") with Docker, rootful, case 4's faults included; the evidence is
+  # in the step's log.
+  build-link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The build runs the checked-out code; keep it from writing a Go cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: docker version
+      - run: make build-link RUNTIME=docker BUILD_LINK_OUT=dist/build-link/ci
+      - if: always()
+        run: cat dist/build-link/ci/*.log || true
+
   ci-ok:
-    needs: [test, lint, tidy, conformance]
+    needs: [test, lint, tidy, conformance, build-link]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

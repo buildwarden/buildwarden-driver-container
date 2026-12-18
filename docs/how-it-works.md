@@ -61,13 +61,26 @@ resolve the runtime (--runtime, WARDEN_CTR_CLI, [driver.container] cli, else
     timed out; the re-ask says Running -> the slow hint above; Stopped and
     start_finch_vm true -> blocked, "answered `finch vm status` (Stopped)
     after more than 3 s", fix: name it (builds naming nothing skip it)
+the engine (probe of run, run, doctor; not clean, reap, attach):
+    docker: DOCKER_HOST, else `docker context inspect` (DOCKER_CONTEXT or
+    the current context); podman: CONTAINER_HOST, else, on Linux with no
+    CONTAINER_CONNECTION, podman itself, else `podman system connection
+    list` (CONTAINER_CONNECTION's or the default); finch: local
+    unix://, npipe://, fd://, or ssh/tcp/http(s) to loopback -> local
+    anything else, or no endpoint -> fixable "build link: engine: the
+    <rt> engine is at <endpoint> (<source>), not on this machine"; the
+    probe fails before any output directory; doctor is blocked
+    doctor prints, after the runtime's line, "build link: engine: sound
+    (<endpoint>)" and, for each part below, "build link: <part>: made by
+    each build and checked before it starts"
 resolve the relay image (the kit's driver/relaysource) and verify it
     relay_image unset in a dev build, or "dev" in any build: build it from
     source (below); a relay image named: pull it as given, no fallback;
     else the release's tag
 allocate the per-build network (host lock "network", one HOME's builds):
-    for each /29 of 100.64.87.0/24, once: network create warden-<id> on it
-    (refused -> next block); read every network the runtime has (network
+    for each /29 of 100.64.87.0/24, once: network create --driver bridge
+    --subnet <it> [--ipv6=false; not finch] warden-<id> (refused -> next
+    block); read every network the runtime has (network
     ls, then one network inspect with the runtime's template); another
     network on an overlapping subnet -> remove ours, "[warden] network
     <cidr> was also created by <other> at the same time; trying the next
@@ -75,21 +88,54 @@ allocate the per-build network (host lock "network", one HOME's builds):
     is read again, whole, after the pause, up to 5 readings, each retry
     reported; the fifth failed -> remove ours, fail; none left -> fail,
     fix: warden clean
-start the relay container on that network; report relay-started
+start the relay container on that network
 
-isolate:
+isolate the relay:
+    run --rm --privileged warden-netns       # in the relay's namespace:
+        --network container:<relay>          # IPv6 off, ip6tables DROP; out:
+                                             # loopback, replies, 53 to its
+                                             # resolv.conf's nameservers; DROP
+                                             # loopback elsewhere, 0/8, RFC 1918,
+                                             # 169.254/16, 224.0.0/24,
+                                             # 100.100.100.200, 100.64.87.0/24;
+                                             # the rest ACCEPT; then dumps them
+    relay dump := what it printed
+
+isolate the build:
     holder := run warden-holder              # does nothing; owns the network
               --network <build net> --cap-drop ALL --read-only
-    run --privileged warden-netns            # joins the holder's namespace,
-        --network container:<holder>         # applies iptables, exits:
-                                             # 80/443/53 -> relay, all else DROP
+    run --rm --privileged warden-netns       # in the holder's namespace:
+        --network container:<holder>         # IPv6 off; flush the runtime's
+                                             # rules, legacy and nftables;
+                                             # nat 53/80/443 -> relay; out:
+                                             # loopback but 127.0.0.11, the
+                                             # relay on 53, 80, 443, 8300,
+                                             # replies; in: loopback, replies;
+                                             # all else DROP
 
 deliver:
-    build := create <your FROM image>        # created, NOT started
+    build := create --cap-drop NET_RAW       # created, NOT started
+             --security-opt no-new-privileges
+             <your FROM image>
              --network container:<holder>    # inside the isolated namespace
              --user 0
              --entrypoint /.warden/warden-io  initialize --gateway=<relay> --workdir=/work
     cp - build:/  <  tar{ /.warden/warden-io, mode 0755 }
+
+check the build link (each read with the runtime; the first unsound part ->
+fixable "build link: <part>: <what>"; teardown; the build never starts):
+    build network: network inspect: the /29 alone, no IPv6; `container ls
+        -a --filter network=`: the holder and the relay alone
+    build namespace: the sidecar's dump of it (iptables-legacy-save,
+        ip6tables-legacy-save, nft list ruleset, the IPv6 sysctls) equals
+        the dump of the same script applied in a `--network none` namespace
+    build container: container inspect (finch: --mode=native): no NET_RAW
+        or NET_ADMIN, not privileged, no-new-privileges, no namespace of
+        the host's, no mount but the image's VOLUMEs, no device
+    relay namespace: the sidecar's dump of it equals the relay dump
+    all of it comes before relay-started, so a refusal is DRV-54's first row
+
+report relay-started; the claim
 
 start:
     start build                              # warden-io initialize runs as PID 1
