@@ -22,6 +22,8 @@ native:
                   LICENSE, .gitignore, loop-profile.yaml]
     container-any: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,
                     LICENSE, .gitignore, loop-profile.yaml]
+    linux-any: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,
+                LICENSE, .gitignore, loop-profile.yaml]
 triggers:
   # Wide on purpose: the driver's code and image tooling, what decides what
   # make lint and the build do, and where sessions are recorded.

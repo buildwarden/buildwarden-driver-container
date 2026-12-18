@@ -1,0 +1,279 @@
+[
+    {
+        "Id": "aadce3a82c2ee28caa11ad3f6c4f8f18b35259336a1266766d29c0f5f1ab138a",
+        "Created": "2026-12-18T05:05:27.754255879Z",
+        "Path": "docker-entrypoint.sh",
+        "Args": [
+            "true"
+        ],
+        "State": {
+            "OciVersion": "1.1.0",
+            "Status": "created",
+            "Running": false,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 0,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "0001-01-01T00:00:00Z",
+            "FinishedAt": "0001-01-01T00:00:00Z",
+            "Health": {
+                "Status": "",
+                "FailingStreak": 0,
+                "Log": null
+            },
+            "CheckpointedAt": "0001-01-01T00:00:00Z",
+            "RestoredAt": "0001-01-01T00:00:00Z"
+        },
+        "Image": "f67ed0fd71923a18e1e67a6a1a3592056b3b85616fdff9c8dc17ef2ea0ebc729",
+        "ImageDigest": "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+        "ImageName": "docker.io/library/postgres:16-alpine",
+        "Rootfs": "",
+        "Pod": "",
+        "ResolvConfPath": "",
+        "HostnamePath": "",
+        "HostsPath": "",
+        "StaticDir": "/var/lib/containers/storage/overlay-containers/aadce3a82c2ee28caa11ad3f6c4f8f18b35259336a1266766d29c0f5f1ab138a/userdata",
+        "OCIRuntime": "runc",
+        "ConmonPidFile": "/run/containers/storage/overlay-containers/aadce3a82c2ee28caa11ad3f6c4f8f18b35259336a1266766d29c0f5f1ab138a/userdata/conmon.pid",
+        "PidFile": "/run/containers/storage/overlay-containers/aadce3a82c2ee28caa11ad3f6c4f8f18b35259336a1266766d29c0f5f1ab138a/userdata/pidfile",
+        "Name": "warden-build-rec00001",
+        "RestartCount": 0,
+        "Driver": "overlay",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "EffectiveCaps": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_FOWNER",
+            "CAP_FSETID",
+            "CAP_KILL",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_SETFCAP",
+            "CAP_SETGID",
+            "CAP_SETPCAP",
+            "CAP_SETUID",
+            "CAP_SYS_CHROOT"
+        ],
+        "BoundingCaps": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_FOWNER",
+            "CAP_FSETID",
+            "CAP_KILL",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_SETFCAP",
+            "CAP_SETGID",
+            "CAP_SETPCAP",
+            "CAP_SETUID",
+            "CAP_SYS_CHROOT"
+        ],
+        "ExecIDs": [],
+        "GraphDriver": {
+            "Name": "overlay",
+            "Data": {
+                "LowerDir": "/var/lib/containers/storage/overlay/008feea419a8ada22072fc9c9d9932e6e5faec3fe99c6a6b18c8a7e245b3bd68/diff:/var/lib/containers/storage/overlay/5dd756e8f189675610079b7146195ec504909eeda96f72f906b5e7dadae2aa81/diff:/var/lib/containers/storage/overlay/767786bd74e55f2e02b6f9a0e535e443b3149fa3ae296a075529350fdf7dcac6/diff:/var/lib/containers/storage/overlay/b5dc8d2dded0304d2eed34bfbaaf25594b3b81380bd9b912329af669bcf6341f/diff:/var/lib/containers/storage/overlay/2b9b417a8059945dfa10489380f1a220f955c6d1460ac1ee419e11c8a2062c8b/diff:/var/lib/containers/storage/overlay/e705964a137574f37cffa00d518d23cdb5aa3a898cd39a6973dfdc282aa9e184/diff:/var/lib/containers/storage/overlay/05cf28b67f40ca4f18b78e14698799c08079726e2795f1d44b814938d75d13ef/diff:/var/lib/containers/storage/overlay/34cfa585a62311f35d08f5de6f8eee3b8230ea1499fe9e143ba4780d5faf9687/diff:/var/lib/containers/storage/overlay/db152ce93c44aa920befdf3ddf9f8efb21be7ec230403f320c7db672ccc2f3d2/diff:/var/lib/containers/storage/overlay/192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3/diff",
+                "UpperDir": "/var/lib/containers/storage/overlay/31c3bb7042b437a1928dbd8003ea861554ed88f1fcd0a6cbad7faf72cfc156ae/diff",
+                "WorkDir": "/var/lib/containers/storage/overlay/31c3bb7042b437a1928dbd8003ea861554ed88f1fcd0a6cbad7faf72cfc156ae/work"
+            }
+        },
+        "Mounts": [
+            {
+                "Type": "volume",
+                "Name": "08444d82c74fa23fc4e7debad216668bd95e30106aa3dd508652823e96e13d09",
+                "Source": "/var/lib/containers/storage/volumes/08444d82c74fa23fc4e7debad216668bd95e30106aa3dd508652823e96e13d09/_data",
+                "Destination": "/var/lib/postgresql/data",
+                "Driver": "local",
+                "Mode": "",
+                "Options": [
+                    "nodev",
+                    "exec",
+                    "nosuid",
+                    "rbind"
+                ],
+                "RW": true,
+                "Propagation": "rprivate"
+            }
+        ],
+        "Dependencies": [
+            "bf347572634bae1b35a744b5b3a27b07f5fde8786b76812879f9fec89e05c3fe"
+        ],
+        "NetworkSettings": {
+            "EndpointID": "",
+            "Gateway": "",
+            "IPAddress": "",
+            "IPPrefixLen": 0,
+            "IPv6Gateway": "",
+            "GlobalIPv6Address": "",
+            "GlobalIPv6PrefixLen": 0,
+            "MacAddress": "",
+            "Bridge": "",
+            "SandboxID": "",
+            "HairpinMode": false,
+            "LinkLocalIPv6Address": "",
+            "LinkLocalIPv6PrefixLen": 0,
+            "Ports": {},
+            "SandboxKey": "/run/netns/netns-65ecba7a-4510-ef84-f22b-3106efe485fd",
+            "Networks": {
+                "warden-rec00001": {
+                    "EndpointID": "",
+                    "Gateway": "100.64.87.9",
+                    "IPAddress": "100.64.87.10",
+                    "IPPrefixLen": 29,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "MacAddress": "da:cb:f8:3d:a0:fa",
+                    "NetworkID": "warden-rec00001",
+                    "DriverOpts": null,
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": [
+                        "bf347572634b"
+                    ]
+                }
+            }
+        },
+        "Namespace": "",
+        "IsInfra": false,
+        "IsService": false,
+        "KubeExitCodePropagation": "invalid",
+        "lockNumber": 2,
+        "Config": {
+            "Hostname": "aadce3a82c2e",
+            "Domainname": "",
+            "User": "0",
+            "AttachStdin": false,
+            "AttachStdout": false,
+            "AttachStderr": false,
+            "Tty": false,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Cmd": [
+                "true"
+            ],
+            "Image": "docker.io/library/postgres:16-alpine",
+            "Volumes": null,
+            "WorkingDir": "/",
+            "Entrypoint": "docker-entrypoint.sh",
+            "OnBuild": null,
+            "Labels": null,
+            "Annotations": null,
+            "StopSignal": 2,
+            "HealthcheckOnFailureAction": "none",
+            "CreateCommand": [
+                "podman",
+                "create",
+                "--cap-drop",
+                "NET_RAW",
+                "--security-opt",
+                "no-new-privileges",
+                "--name",
+                "warden-build-rec00001",
+                "--network",
+                "container:warden-holder-rec00001",
+                "--user",
+                "0",
+                "docker.io/library/postgres:16-alpine",
+                "true"
+            ],
+            "Umask": "0022",
+            "Timeout": 0,
+            "StopTimeout": 10,
+            "Passwd": true,
+            "sdNotifyMode": "container"
+        },
+        "HostConfig": {
+            "Binds": [
+                "08444d82c74fa23fc4e7debad216668bd95e30106aa3dd508652823e96e13d09:/var/lib/postgresql/data:rprivate,rw,nodev,exec,nosuid,rbind"
+            ],
+            "CgroupManager": "cgroupfs",
+            "CgroupMode": "host",
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "k8s-file",
+                "Config": null,
+                "Path": "/var/lib/containers/storage/overlay-containers/aadce3a82c2ee28caa11ad3f6c4f8f18b35259336a1266766d29c0f5f1ab138a/userdata/ctr.log",
+                "Tag": "",
+                "Size": "0B"
+            },
+            "NetworkMode": "container:bf347572634bae1b35a744b5b3a27b07f5fde8786b76812879f9fec89e05c3fe",
+            "PortBindings": {},
+            "RestartPolicy": {
+                "Name": "",
+                "MaximumRetryCount": 0
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "CapAdd": [],
+            "CapDrop": [],
+            "Dns": [],
+            "DnsOptions": [],
+            "DnsSearch": [],
+            "ExtraHosts": [],
+            "GroupAdd": [],
+            "IpcMode": "shareable",
+            "Cgroup": "",
+            "Cgroups": "default",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "private",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": false,
+            "SecurityOpt": [
+                "no-new-privileges"
+            ],
+            "Tmpfs": {},
+            "UTSMode": "private",
+            "UsernsMode": "",
+            "ShmSize": 65536000,
+            "Runtime": "oci",
+            "ConsoleSize": [
+                0,
+                0
+            ],
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 0,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": null,
+            "BlkioDeviceReadBps": null,
+            "BlkioDeviceWriteBps": null,
+            "BlkioDeviceReadIOps": null,
+            "BlkioDeviceWriteIOps": null,
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": [],
+            "DiskQuota": 0,
+            "KernelMemory": 0,
+            "MemoryReservation": 0,
+            "MemorySwap": 0,
+            "MemorySwappiness": 0,
+            "OomKillDisable": false,
+            "PidsLimit": 2048,
+            "Ulimits": [
+                {
+                    "Name": "RLIMIT_NPROC",
+                    "Soft": 32768,
+                    "Hard": 32768
+                }
+            ],
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "CgroupConf": null
+        }
+    }
+]

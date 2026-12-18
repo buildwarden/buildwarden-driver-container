@@ -172,6 +172,11 @@ func doctorRuntime(set driver.Settings) (rt, note string, err error) {
 	if err := checkNamedRuntime(rt, set); err != nil {
 		return "", "", err
 	}
+	// An engine off this machine is refused before it is asked anything:
+	// one that does not answer is remote, not stopped.
+	if _, err := checkEngineLink(rt); err != nil {
+		return "", "", err
+	}
 	if checksVMStatus(rt) {
 		vm := finchVMState(doctorTimeout)
 		if vm.state == vmRunning {

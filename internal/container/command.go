@@ -48,10 +48,15 @@ type state struct {
 // preflight is the probe of run: it refuses a relay image that is not one,
 // and resolves the runtime (the setting, else detection), refusing one that
 // is not supported or not installed, or a detected one that does not
-// answer, before anything is created (Behaviour 20). A named runtime's
-// engine is not asked here; the build's first engine call is (checkEngine).
+// answer, or whose engine is not on this machine (the build link's engine),
+// before anything is created (Behaviour 20). A named runtime's engine is not
+// asked here; the build's first engine call is (checkEngine).
 func preflight(_ context.Context, start *driver.Start) error {
-	_, err := checkedRunner(start.Settings)
+	d, err := checkedRunner(start.Settings)
+	if err != nil {
+		return err
+	}
+	_, err = checkEngineLink(d.runtime)
 	return err
 }
 
@@ -84,9 +89,10 @@ func buildRunner(set driver.Settings) (*runner, error) {
 }
 
 // run is the build: the runtime resolved once more, as after a probe, and
-// written to the state file before anything is created; then a named
-// runtime's engine is asked, or a detected finch's stopped VM started, the
-// build's first engine call (checkEngine).
+// written to the state file before anything is created; its engine refused
+// unless it is on this machine (checkEngineLink); then a named runtime's
+// engine is asked, or a detected finch's stopped VM started, the build's
+// first engine call (checkEngine).
 func run(ctx context.Context, start *driver.Start, host driver.Host) ([]string, error) {
 	d, err := buildRunner(start.Settings)
 	if err != nil {
@@ -97,6 +103,9 @@ func run(ctx context.Context, start *driver.Start, host driver.Host) ([]string, 
 		if err != nil {
 			return nil, err
 		}
+	}
+	if _, err := checkEngineLink(d.runtime); err != nil {
+		return nil, err
 	}
 	if err := checkEngine(ctx, d.runtime, start.Settings, d.startFinchVM); err != nil {
 		return nil, err
@@ -227,8 +236,10 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 // check within doctorTimeout, and one that does not blocks it with the
 // fixable error and the start hint (a28). It never starts finch's VM: a
 // stopped one that a build would start (start_finch_vm true) is reported
-// on a line under the runtime's, and does not block (Decision 6, a8).
-// warden prints ok after it when nothing blocks.
+// on a line under the runtime's, and does not block (Decision 6, a8). Then
+// the build link: an engine not on this machine blocks it; otherwise each
+// part has its line (doctorLinkLines). warden prints ok after it when
+// nothing blocks.
 func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
 	img, _ := req.Settings.String("relay-image")
 	if err := checkRelayImage(img, req.Settings.Source("relay-image")); err != nil {
@@ -238,11 +249,16 @@ func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	e, err := checkEngineLink(rt)
+	if err != nil {
+		return false, err
+	}
 	out := stdoutOf(req.Streams)
 	fmt.Fprintf(out, "container runtime: %s\n", rt)
 	if note != "" {
 		fmt.Fprintln(out, note)
 	}
+	doctorLinkLines(out, e)
 	return false, nil
 }
 

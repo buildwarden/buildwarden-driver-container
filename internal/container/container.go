@@ -7,9 +7,14 @@
 //     from the build image exists;
 //  2. deliver the executor: the build container is created (not started) in
 //     the holder's namespace with warden-io initialize as its entrypoint, and
-//     warden-io is copied in;
-//  3. start: the container is started and warden-io initialize bootstraps
-//     itself from the relay. The host runs nothing inside it afterwards.
+//     warden-io is copied in; the build link is checked (DRV-82);
+//  3. start: once warden has claimed the relay, the container is started and
+//     warden-io initialize bootstraps itself from the relay. The host runs
+//     nothing inside it afterwards.
+//
+// The relay container's egress is bounded by the same sidecar in its own
+// namespace. All of it, the check included, comes before relay-started, so a
+// refusal is the driver refusing the build (DRV-54's first row).
 package container
 
 import (
@@ -72,6 +77,12 @@ type build struct {
 	outputDir       string
 	subnet          subnet
 	isolatedNetwork string
+	// relayWant is what the relay's namespace must hold (relayReference),
+	// which the per-build check compares with.
+	relayWant namespaceDump
+	// strays are containers a fault added (buildlinkfault), removed at
+	// teardown.
+	strays []string
 	// workDir is this build's private scratch directory (driver.NewWorkDir).
 	// It holds the staged build script, the executor and the support
 	// images' build contexts; nothing is written into the user's build
@@ -80,9 +91,10 @@ type build struct {
 }
 
 // Run is the driver's run of one build (specs/driver-contract/v1.md, The
-// build): it starts the relay container with the claim token and reports it
-// through host, and once warden has claimed it isolates the build's network
-// namespace and starts the build container. In mode build it reports the
+// build): it starts the relay container with the claim token, isolates it
+// and the build's network namespace, creates the build container and checks
+// the build link, then reports the relay through host, and once warden has
+// claimed it starts the build container. In mode build it reports the
 // build container's exit (container wait) as exited; in mode shell it starts
 // the container held (initialize --hold) and reports it started once setup
 // is done, so that Attach can enter it. It tears everything down when
@@ -102,6 +114,13 @@ func (d *runner) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	if err != nil {
 		return nil, err
 	}
+	if err := b.isolateRelay(); err != nil {
+		return nil, err
+	}
+	hold := start.Mode == driver.ModeShell
+	if err := b.prepareEnvironment(hold); err != nil {
+		return nil, err
+	}
 	// The runtime assigns the relay's address, so the claim names no link.
 	if err := host.ClaimRelay(ctx, driver.RelayStarted{
 		Claim:       driver.ClaimEndpoint{Network: driver.ClaimTCP, Address: claimAddr},
@@ -110,11 +129,11 @@ func (d *runner) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	}); err != nil {
 		return nil, err
 	}
-	if start.Mode == driver.ModeShell {
+	if hold {
 		return nil, b.runHeld(ctx, host)
 	}
 	logInfo(req, "Starting build container...")
-	if err := b.startEnvironment(false); err != nil {
+	if err := b.startBuildContainer(); err != nil {
 		return nil, err
 	}
 	stopWatch := b.watchExit(host)
@@ -127,9 +146,10 @@ func (d *runner) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	return nil, nil
 }
 
-// runHeld starts the build container held and then holds it (hold).
+// runHeld starts the build container, created held, and then holds it
+// (hold).
 func (b *build) runHeld(ctx context.Context, host driver.Host) error {
-	if err := b.startEnvironment(true); err != nil {
+	if err := b.startBuildContainer(); err != nil {
 		return err
 	}
 	return b.hold(ctx, host)
@@ -364,7 +384,7 @@ func (b *build) setup() (*relaycfg.Environment, error) {
 		return nil, err
 	}
 
-	env, err := b.prepareEnvironment()
+	env, err := b.pullBaseImage()
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +399,8 @@ func (b *build) setup() (*relaycfg.Environment, error) {
 	return env, nil
 }
 
-func (b *build) prepareEnvironment() (*relaycfg.Environment, error) {
+// pullBaseImage pulls the base image and returns its environment record.
+func (b *build) pullBaseImage() (*relaycfg.Environment, error) {
 	logInfo(b.req,
 		fmt.Sprintf("Pulling image: %s", b.baseImage))
 	if err := b.pullImage(b.baseImage); err != nil {
@@ -396,9 +417,10 @@ func (b *build) prepareEnvironment() (*relaycfg.Environment, error) {
 	return env, nil
 }
 
-// startEnvironment runs the bootstrap: isolate, deliver the executor, start.
-// With hold, initialize stops after setup for an interactive shell.
-func (b *build) startEnvironment(hold bool) error {
+// prepareEnvironment runs the bootstrap up to the start: isolate, deliver
+// the executor, and check the build link. With hold, initialize stops after
+// setup for an interactive shell.
+func (b *build) prepareEnvironment(hold bool) error {
 	if err := b.startHolder(); err != nil {
 		return err
 	}
@@ -411,6 +433,12 @@ func (b *build) startEnvironment(hold bool) error {
 	if err := b.copyExecutor(); err != nil {
 		return err
 	}
+	return b.checkBuildLink()
+}
+
+// startBuildContainer starts the build container, once warden has claimed
+// the relay.
+func (b *build) startBuildContainer() error {
 	if _, err := ctrctl.ContainerStart(nil, b.buildContainer); err != nil {
 		return fmt.Errorf("error starting build container: %w", err)
 	}
@@ -426,7 +454,7 @@ const buildWorkdir = "/work"
 func (b *build) startHolder() error {
 	out, err := runCLI("container", "run",
 		"--detach",
-		"--name", "warden-holder-"+b.buildID,
+		"--name", holderName(b.buildID),
 		"--network", b.isolatedNetwork,
 		"--dns", b.subnet.RelayIP,
 		"--add-host", "artifacts:"+b.subnet.RelayIP,
@@ -443,49 +471,46 @@ func (b *build) startHolder() error {
 	return nil
 }
 
-// isolationRules makes the relay the build namespace's only network path.
-// Docker on Linux injects legacy-iptables DNAT rules that redirect
-// 127.0.0.11:53 to its embedded DNS resolver; if these remain, DNS bypasses
-// the relay (legacy and nftables are separate kernel tables), so they are
-// flushed first.
-const isolationRules = `set -e
-iptables-legacy -t nat -F DOCKER_OUTPUT 2>/dev/null || true
-iptables-legacy -t nat -F DOCKER_POSTROUTING 2>/dev/null || true
-iptables -t nat -A OUTPUT -p udp --dport 53 -j DNAT --to-destination %[1]s:53
-iptables -t nat -A OUTPUT -p tcp --dport 53 -j DNAT --to-destination %[1]s:53
-iptables -t nat -A OUTPUT -p tcp --dport 80 -j DNAT --to-destination %[1]s:80
-iptables -t nat -A OUTPUT -p tcp --dport 443 -j DNAT --to-destination %[1]s:443
-iptables -A OUTPUT -d %[1]s -j ACCEPT
-iptables -A OUTPUT -d 127.0.0.0/8 -j ACCEPT
-iptables -A OUTPUT -j DROP
-`
-
-// isolate applies the isolation rules to the holder's namespace from the
-// privileged sidecar, before the build container exists (BOOT-01). The build
-// container never holds CAP_NET_ADMIN.
+// isolate applies the build namespace's rules (buildNamespaceScript) to the
+// holder's namespace from the privileged sidecar, before the build container
+// exists (BOOT-01).
 func (b *build) isolate() error {
-	args := append(ctrctl.Cli, "container", "run",
-		"--rm",
-		"--network", "container:"+b.holderContainer,
-		"--privileged",
-		b.netnsImage,
-		fmt.Sprintf(isolationRules, b.subnet.RelayIP),
-	)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf(
-			"network isolation failed: %w", err)
+	if _, err := b.sidecar("container:"+b.holderContainer,
+		buildNamespaceScript(b.subnet.RelayIP)); err != nil {
+		return fmt.Errorf("network isolation failed: %w", err)
 	}
+	return nil
+}
+
+// isolateRelay bounds the relay container's egress (relayNamespaceScript)
+// from the privileged sidecar in its namespace, before relay-started, and
+// keeps what the namespace must then hold for the per-build check.
+func (b *build) isolateRelay() error {
+	if err := faultBeforeRelayIsolation(b); err != nil {
+		return err
+	}
+	out, err := b.sidecar("container:"+b.relayContainer, relayNamespaceScript())
+	if err != nil {
+		return fmt.Errorf("relay isolation failed: %w", err)
+	}
+	before, after, ok := strings.Cut(out, relayApplied+"\n")
+	if !ok {
+		return fmt.Errorf("relay isolation failed: the sidecar printed no %q line: %s",
+			relayApplied, firstLine([]byte(out)))
+	}
+	b.relayWant = relayReference(before, after)
 	return nil
 }
 
 // createBuildContainer creates, but does not start, the build container in
 // the holder's isolated namespace, with warden-io initialize as its
-// entrypoint. Nothing from the image runs until the executor is in place.
+// entrypoint. Nothing from the image runs until the executor is in place. It
+// has no NET_RAW, whose packet sockets bypass netfilter, and no way to gain
+// a privilege: the script runs as root, and USER is refused in translation.
 func (b *build) createBuildContainer(hold bool) error {
 	args := []string{"container", "create",
+		"--cap-drop", "NET_RAW",
+		"--security-opt", "no-new-privileges",
 		"--name", buildContainerName(b.buildID),
 		"--network", "container:" + b.holderContainer,
 		"--user", "0",
@@ -498,7 +523,7 @@ func (b *build) createBuildContainer(hold bool) error {
 	if hold {
 		args = append(args, "--hold")
 	}
-	out, err := runCLI(args...)
+	out, err := runCLI(faultCreateArgs(args, b.workDir)...)
 	if err != nil {
 		return fmt.Errorf("error creating build container: %w", err)
 	}
@@ -603,7 +628,7 @@ const relayPublishAttempts = 8
 // atomically by the runtime (a second bind is refused), so a collision with
 // another build or process surfaces as a start error and is retried.
 func (b *build) startRelayContainer(claimToken string) (string, error) {
-	name := "warden-relay-" + b.buildID
+	name := relayName(b.buildID)
 	var lastErr error
 	for range relayPublishAttempts {
 		hostPort, err := driver.FreeLoopbackPort()
@@ -818,7 +843,8 @@ func (b *build) teardown() {
 		_ = os.RemoveAll(b.workDir)
 	}
 
-	for _, c := range []string{b.buildContainer, b.relayContainer, b.holderContainer} {
+	for _, c := range append([]string{b.buildContainer, b.relayContainer,
+		b.holderContainer}, b.strays...) {
 		if c == "" {
 			continue
 		}
