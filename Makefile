@@ -33,11 +33,13 @@ driver-conformance:
 # The build link's native cases (DRV-83; docs/guide.md, "The build link"):
 # real builds with the host's runtime, RUNTIME when set (finch, podman or
 # docker), else the one warden doctor names. Evidence goes to BUILD_LINK_OUT,
-# by default dist/build-link/<UTC time>. It needs no driver on PATH. The
-# program exits 0 when every case passes, 1 when one fails, 3 when none fails
-# but one was not run, and 2 when it cannot start; it is built and run rather
-# than go run, which turns every failure into 1, so make's "Error <code>"
-# line names its code.
+# by default dist/build-link/<UTC time>. It needs no driver on PATH. A case
+# not run passes only when the platform cannot run it by its nature (finch's
+# 4-engine, the shell cases on Windows) or BUILD_LINK_ALLOW_SKIP names it, as
+# CI's job does; any other fails. make exits 0 when no case fails, and 2 on
+# any failure; the program is built and run rather than go run, which turns
+# every failure into 1, so make's "Error <code>" line names its code: 1 when
+# a case failed, 2 when it could not start.
 RUNTIME ?=
 BUILD_LINK_OUT ?=
 build-link: build warden

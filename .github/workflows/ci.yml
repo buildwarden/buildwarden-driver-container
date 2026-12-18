@@ -123,7 +123,10 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: docker version
-      - run: make build-link RUNTIME=docker BUILD_LINK_OUT=dist/build-link/ci
+      # The cases this runner may skip, by id: none, every case runs here.
+      - env:
+          BUILD_LINK_ALLOW_SKIP: ""
+        run: make build-link RUNTIME=docker BUILD_LINK_OUT=dist/build-link/ci
       - if: always()
         run: cat dist/build-link/ci/*.log || true
 

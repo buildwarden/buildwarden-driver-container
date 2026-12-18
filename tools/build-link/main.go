@@ -8,10 +8,11 @@
 //
 // It prints one line per case, "<case id> <what> : pass|fail|not run (<why>)",
 // writes each case's commands, exit codes and output under -out, and exits 0
-// when every case passed, 1 when a case failed, 3 when none failed but one
-// was not run, and 2 when it could not start. A case it cannot run here
-// (shell mode with no script(1), a fault this kernel cannot show) is "not
-// run", with the reason: it is not a pass, so the run is given back.
+// when no case failed, 1 when a case failed, and 2 when it could not start.
+// A case it cannot run here is "not run", a pass, only when this platform
+// cannot run it by its nature (expectedSkip) or BUILD_LINK_ALLOW_SKIP names
+// it, as CI's job does for its own; any other case not run fails, with the
+// reason (a native host that lacks what a case needs).
 package main
 
 import (
@@ -31,6 +32,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -39,6 +41,10 @@ var (
 		"(default dist/build-link/<UTC time>)")
 )
 
+// allowSkip is the variable naming the cases a run may skip: CI's job sets
+// it for the cases its runner cannot run; a native session never does.
+const allowSkip = "BUILD_LINK_ALLOW_SKIP"
+
 // exe is the host's executable suffix.
 var exe = map[bool]string{true: ".exe"}[runtime.GOOS == "windows"]
 
@@ -46,11 +52,12 @@ var exe = map[bool]string{true: ".exe"}[runtime.GOOS == "windows"]
 type run struct {
 	out     string
 	rt      string
-	warden  string // dist/warden
-	fault   string // dist/build-link-fault/warden
-	ctx     string // the build context: the probe, and a Containerfile per build
-	failed  bool   // a case failed
-	notRun  bool   // a case could not run here
+	warden  string          // dist/warden
+	fault   string          // dist/build-link-fault/warden
+	ctx     string          // the build context: the probe, and a Containerfile per build
+	goos    string          // the host's system
+	allow   map[string]bool // the cases allowSkip names
+	failed  bool            // a case failed
 	results *os.File
 }
 
@@ -71,16 +78,52 @@ func main() {
 	os.Exit(r.exitCode())
 }
 
-// exitCode is 1 when a case failed, else 3 when a case was not run, else 0:
-// a case not run is neither a pass nor a fail.
+// exitCode is 1 when a case failed, else 0: a case not run has either
+// passed, skipped as allowed, or failed.
 func (r *run) exitCode() int {
-	switch {
-	case r.failed:
+	if r.failed {
 		return 1
-	case r.notRun:
-		return 3
 	}
 	return 0
+}
+
+// expectedSkip says why the platform cannot run case id by its nature, so
+// that it passes not run (Jeff, q3), or is "": finch has no remote engine,
+// and Windows has no script(1) for the shell-mode cases.
+func expectedSkip(id, rt, goos string) string {
+	switch {
+	case rt == "finch" && id == "4-engine":
+		return "expected with finch"
+	case goos == "windows" && (id == "1s" || id == "2s"):
+		return "expected on windows"
+	}
+	return ""
+}
+
+// caseIDs are every case this program runs, in order.
+func caseIDs() []string {
+	ids := []string{"doctor", "1", "1s", "2", "2s", "3"}
+	for _, f := range faults {
+		ids = append(ids, "4-"+f.fault)
+	}
+	return append(ids, "4-engine")
+}
+
+// allowed reads allowSkip's value: case ids, separated by spaces or commas.
+// One that names no case is refused, so that a typo skips nothing silently.
+func allowed(v string) (map[string]bool, error) {
+	ids := caseIDs()
+	m := map[string]bool{}
+	for _, id := range strings.FieldsFunc(v, func(c rune) bool {
+		return c == ',' || unicode.IsSpace(c)
+	}) {
+		if !slices.Contains(ids, id) {
+			return nil, fmt.Errorf("%s names %q, which is no case; the cases are %s",
+				allowSkip, id, strings.Join(ids, " "))
+		}
+		m[id] = true
+	}
+	return m, nil
 }
 
 // setup checks that warden finds this tree's driver, builds the probe and
@@ -95,9 +138,13 @@ func setup() (*run, error) {
 		stamp := time.Now().UTC().Format("20060102T150405Z")
 		out = filepath.Join("dist", "build-link", stamp)
 	}
+	allow, err := allowed(os.Getenv(allowSkip))
+	if err != nil {
+		return nil, err
+	}
 	r := &run{out: out, warden: filepath.Join("dist", "warden"+exe),
 		fault: filepath.Join("dist", "build-link-fault", "warden"+exe),
-		ctx:   filepath.Join(out, "context")}
+		ctx:   filepath.Join(out, "context"), goos: runtime.GOOS, allow: allow}
 	driver := filepath.Join("dist", "warden-driver-container"+exe)
 	for _, f := range []string{r.warden, driver} {
 		if _, err := os.Stat(f); err != nil {
@@ -107,7 +154,6 @@ func setup() (*run, error) {
 	if err := os.MkdirAll(r.ctx, 0o755); err != nil {
 		return nil, err
 	}
-	var err error
 	if r.results, err = os.Create(filepath.Join(out, "results.txt")); err != nil {
 		return nil, err
 	}
@@ -213,13 +259,24 @@ func (r *run) build(name, w string, env []string, base string, args ...string) r
 		"-o", out, cf)...)
 }
 
-// report prints and records one case's line, and logs why it failed.
+// report prints and records one case's line, and logs why it failed. A
+// case not run (notRun, why) passes when its skip is expected on this
+// platform or allowSkip names it, and fails otherwise.
 func (r *run) report(id, what string, problems []string, notRun string) {
 	verdict := "pass"
-	switch {
-	case notRun != "":
-		verdict, r.notRun = "not run ("+notRun+")", true
-	case len(problems) > 0:
+	if notRun != "" {
+		why := expectedSkip(id, r.rt, r.goos)
+		if why == "" && r.allow[id] {
+			why = "allowed by " + allowSkip
+		}
+		if why != "" {
+			verdict = "not run (" + notRun + "; " + why + ")"
+		} else {
+			problems = append(problems, "not run: "+notRun+", and this platform "+
+				"runs it")
+		}
+	}
+	if len(problems) > 0 {
 		verdict, r.failed = "fail", true
 	}
 	line := fmt.Sprintf("%s %s : %s", id, what, verdict)
