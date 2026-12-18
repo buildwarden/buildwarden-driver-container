@@ -211,6 +211,26 @@ func TestPodmanEngine(t *testing.T) {
 			t.Errorf("checkEngineLink = %+v, %v; want the local connection", e, err)
 		}
 	})
+	// podman-remote, or remote = true, with no connection added reaches the
+	// service's default socket, as podman itself does (f9).
+	t.Run("on Linux, a client with no connection", func(t *testing.T) {
+		podman(t, false, "echo true", "")
+		t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+		want := "unix:///run/user/1000/podman/podman.sock"
+		if os.Geteuid() == 0 {
+			want = "unix:///run/podman/podman.sock"
+		}
+		if e, err := checkEngineLink("podman"); err != nil || !e.local ||
+			e.endpoint != want {
+			t.Errorf("checkEngineLink = %+v, %v; want local, at %s", e, err, want)
+		}
+	})
+	t.Run("on macOS and Windows, no connection", func(t *testing.T) {
+		podman(t, true, "exit 1", "")
+		_, err := checkEngineLink("podman")
+		wantLinkError(t, err, partEngine, "podman has no default connection",
+			"podman machine init")
+	})
 	t.Run("on Linux, a mode podman does not report", func(t *testing.T) {
 		podman(t, false, "echo 'Cannot connect to Podman' >&2; exit 125", "farm")
 		_, err := checkEngineLink("podman")

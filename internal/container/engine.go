@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"runtime"
 	"strconv"
 	"strings"
@@ -36,8 +37,9 @@ type engine struct {
 // DOCKER_HOST, else its current context (DOCKER_CONTEXT or the one selected);
 // podman from CONTAINER_HOST, else CONTAINER_CONNECTION's connection, else
 // its default connection whenever podman is a client of a service (always
-// on macOS and Windows; on Linux, as podman reports it); finch always runs
-// its own. It runs the runtime's local configuration commands, and on Linux
+// on macOS and Windows; on Linux, as podman reports it, and with no default
+// connection there, the service's default socket); finch always runs its
+// own. It runs the runtime's local configuration commands, and on Linux
 // podman's report of its mode, which asks the service only when podman is
 // already its client.
 func resolveEngine(rt string) (engine, error) {
@@ -88,10 +90,36 @@ func podmanEngine() (engine, error) {
 				local: true}, nil
 		}
 	}
+	e, found, err := podmanConnection(want)
+	if err != nil || found {
+		return e, err
+	}
+	if want != "" {
+		return engine{}, linkError(partEngine, "set CONTAINER_CONNECTION to a "+
+			"connection podman system connection list shows, or unset it",
+			"CONTAINER_CONNECTION names the connection %s, which podman does not have",
+			printable(want))
+	}
+	if !podmanAlwaysRemote {
+		// A client on Linux with no connection reaches the service's
+		// default socket, on this machine.
+		return engine{endpoint: podmanDefaultSocket(),
+			from:  "podman's default socket, no connection being set",
+			local: true}, nil
+	}
+	return engine{}, linkError(partEngine, "podman machine init, or podman system "+
+		"connection default <a connection on this machine>",
+		"podman has no default connection (podman system connection list)")
+}
+
+// podmanConnection returns the connection podman lists under the name want,
+// or its default one when want is empty, classified, and whether it has it.
+func podmanConnection(want string) (engine, bool, error) {
 	out, err := runtimeConfig("podman", "system", "connection", "list", "--format",
 		"{{.Name}}\t{{.URI}}\t{{.Default}}")
 	if err != nil {
-		return engine{}, unreadEngine("podman", "podman system connection list", err, out)
+		return engine{}, false, unreadEngine("podman", "podman system connection list",
+			err, out)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
@@ -108,18 +136,10 @@ func podmanEngine() (engine, error) {
 				e.from = "CONTAINER_CONNECTION names the connection " + name
 				e.fix = connectionFix
 			}
-			return classify(e), nil
+			return classify(e), true, nil
 		}
 	}
-	if want != "" {
-		return engine{}, linkError(partEngine, "set CONTAINER_CONNECTION to a "+
-			"connection podman system connection list shows, or unset it",
-			"CONTAINER_CONNECTION names the connection %s, which podman does not have",
-			printable(want))
-	}
-	return engine{}, linkError(partEngine, "podman machine init, or podman system "+
-		"connection default <a connection on this machine>",
-		"podman has no default connection (podman system connection list)")
+	return engine{}, false, nil
 }
 
 // connectionFix is the fix for a CONTAINER_CONNECTION that names a remote
@@ -132,6 +152,22 @@ const connectionFix = "unset CONTAINER_CONNECTION, or set it to a connection on 
 // of its machine. On Linux podman runs its containers itself unless it is
 // told otherwise (podmanIsRemote). Tests set it.
 var podmanAlwaysRemote = runtime.GOOS != "linux"
+
+// podmanDefaultSocket is the socket podman on Linux reaches as a client of
+// a service when no connection is set, as podman itself resolves it: the
+// rootful service's, or the rootless one's under the user's runtime
+// directory.
+func podmanDefaultSocket() string {
+	uid := os.Geteuid()
+	if uid == 0 {
+		return "unix:///run/podman/podman.sock"
+	}
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = "/run/user/" + strconv.Itoa(uid)
+	}
+	return "unix://" + path.Join(dir, "podman", "podman.sock")
+}
 
 // podmanInfoRemote is podman's own report of whether it is a client of a
 // service: podman-remote, or containers.conf's [engine] remote = true, with

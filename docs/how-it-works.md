@@ -68,7 +68,9 @@ the engine (probe of run, run, doctor; not clean, reap, attach):
     {{.Host.ServiceIsRemote}}`: false -> podman itself; true -> as below;
     anything else -> fixable "could not tell where the podman engine is";
     else `podman system connection list` (CONTAINER_CONNECTION's or the
-    default); finch: local
+    default; on Linux, no default -> the service's default socket,
+    /run/podman/podman.sock or $XDG_RUNTIME_DIR/podman/podman.sock
+    rootless); finch: local
     unix://, npipe://, fd://, or ssh/tcp/http(s) to loopback -> local
     anything else, or no endpoint -> fixable "build link: engine: the
     <rt> engine is at <endpoint> (<source>), not on this machine"; the
