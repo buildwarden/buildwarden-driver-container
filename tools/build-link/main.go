@@ -486,6 +486,7 @@ var faults = []struct{ fault, part string }{
 	{"network-ipv6", "build network"}, {"network-member", "build network"},
 	{"build-namespace-rule", "build namespace"}, {"build-namespace-ipv6", "build namespace"},
 	{"resolver-rules", "build namespace"}, {"relay-namespace-rule", "relay namespace"},
+	{"relay-namespace-hook-rule", "relay namespace"},
 	{"relay-namespace-ipv6", "relay namespace"}, {"net-raw", "build container"},
 	{"host-mount", "build container"},
 }

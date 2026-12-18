@@ -17,7 +17,7 @@ const faultEnv = "WARDEN_BUILDLINK_FAULT"
 // faults are the values faultEnv takes.
 var faults = []string{"network-ipv6", "network-member", "build-namespace-rule",
 	"build-namespace-ipv6", "resolver-rules", "relay-namespace-rule",
-	"relay-namespace-ipv6", "net-raw", "host-mount"}
+	"relay-namespace-hook-rule", "relay-namespace-ipv6", "net-raw", "host-mount"}
 
 func fault() string {
 	f := os.Getenv(faultEnv)
@@ -62,6 +62,20 @@ func faultCreateArgs(args []string, hostDir string) []string {
 		return args
 	}
 	return slices.Insert(slices.Clone(args), 2, add...)
+}
+
+// faultBeforeRelayIsolation adds a rule to the relay's namespace before
+// warden's, as an OCI hook, a CNI plugin or a runtime default would when the
+// relay container starts: one that lets the relay reach everything.
+func faultBeforeRelayIsolation(b *build) error {
+	if fault() != "relay-namespace-hook-rule" {
+		return nil
+	}
+	if _, err := b.sidecar("container:"+b.relayContainer,
+		"iptables -A OUTPUT -j ACCEPT"); err != nil {
+		return fmt.Errorf("%s=%s: %w", faultEnv, fault(), err)
+	}
+	return nil
 }
 
 // faultBeforeCheck breaks a part made per build just before the check: a

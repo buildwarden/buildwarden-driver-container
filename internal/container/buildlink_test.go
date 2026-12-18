@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/lesiw/ctrctl"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
@@ -131,8 +134,10 @@ func TestDockerEngine(t *testing.T) {
 }
 
 // podman's engine is CONTAINER_HOST's, else CONTAINER_CONNECTION's
-// connection, else, where podman is a client of its machine, the default
-// connection; on Linux with neither, podman is its own engine.
+// connection, else, whenever podman is a client of a service, the default
+// connection: always on macOS and Windows, and on Linux when podman says so
+// (podman-remote, or containers.conf's [engine] remote = true); otherwise
+// podman is its own engine.
 func TestPodmanEngine(t *testing.T) {
 	t.Run("CONTAINER_HOST", func(t *testing.T) {
 		t.Setenv("CONTAINER_HOST", "ssh://me@buildhost/run/podman/podman.sock")
@@ -140,30 +145,41 @@ func TestPodmanEngine(t *testing.T) {
 		wantLinkError(t, err, partEngine, "(CONTAINER_HOST), not on this machine",
 			"unset CONTAINER_HOST")
 	})
-	connections := func(t *testing.T, remote bool) {
+	// podman answers its mode query with info, and lists connections with
+	// def as the default; alwaysRemote is podmanAlwaysRemote. The calls go
+	// to the returned log.
+	podman := func(t *testing.T, alwaysRemote bool, info, def string) (log string) {
 		t.Helper()
 		if runtime.GOOS == "windows" {
 			t.Skip("the fake runtime is a POSIX shell script")
 		}
 		t.Setenv("CONTAINER_HOST", "")
-		old := podmanRunsLocally
-		podmanRunsLocally = !remote
-		t.Cleanup(func() { podmanRunsLocally = old })
+		old := podmanAlwaysRemote
+		podmanAlwaysRemote = alwaysRemote
+		t.Cleanup(func() { podmanAlwaysRemote = old })
 		dir := t.TempDir()
-		writeScript(t, filepath.Join(dir, "podman"), "#!/bin/sh\n"+
-			"printf 'podman-machine-default\\tssh://core@127.0.0.1:53685/run/podman.sock\\ttrue\\n'\n"+
-			"printf 'farm\\tssh://me@192.168.1.9:22/run/podman.sock\\tfalse\\n'\n")
+		log = filepath.Join(dir, "calls")
+		writeScript(t, filepath.Join(dir, "podman"), "#!/bin/sh\necho \"$*\" >> '"+log+"'\n"+
+			"case \"$1\" in\ninfo) "+info+" ;;\n*)\n"+
+			"printf 'podman-machine-default\\tssh://core@127.0.0.1:53685/run/podman.sock\\t"+
+			strconv.FormatBool(def == "podman-machine-default")+"\\n'\n"+
+			"printf 'farm\\tssh://me@192.168.1.9:22/run/podman.sock\\t"+
+			strconv.FormatBool(def == "farm")+"\\n' ;;\nesac\n")
 		t.Setenv("PATH", dir)
+		return log
 	}
 	t.Run("default connection", func(t *testing.T) {
-		connections(t, true)
+		log := podman(t, true, "exit 1", "podman-machine-default")
 		if e, err := checkEngineLink("podman"); err != nil ||
 			e.from != "podman's default connection podman-machine-default" {
 			t.Errorf("checkEngineLink = %+v, %v; want the machine's connection", e, err)
 		}
+		if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "info") {
+			t.Errorf("podman, always remote here, was asked its mode: %q", calls)
+		}
 	})
 	t.Run("CONTAINER_CONNECTION", func(t *testing.T) {
-		connections(t, false)
+		podman(t, false, "echo false", "podman-machine-default")
 		t.Setenv("CONTAINER_CONNECTION", "farm")
 		_, err := checkEngineLink("podman")
 		wantLinkError(t, err, partEngine, "at ssh://me@192.168.1.9:22/run/podman.sock "+
@@ -171,21 +187,36 @@ func TestPodmanEngine(t *testing.T) {
 			"unset CONTAINER_CONNECTION, or set it to a connection on this machine")
 	})
 	t.Run("a connection podman does not have", func(t *testing.T) {
-		connections(t, true)
+		podman(t, true, "exit 1", "podman-machine-default")
 		t.Setenv("CONTAINER_CONNECTION", "gone")
 		_, err := checkEngineLink("podman")
 		wantLinkError(t, err, partEngine, "names the connection gone, which podman "+
 			"does not have", "podman system connection list")
 	})
-	t.Run("on Linux", func(t *testing.T) {
-		t.Setenv("CONTAINER_HOST", "")
-		old := podmanRunsLocally
-		podmanRunsLocally = true
-		t.Cleanup(func() { podmanRunsLocally = old })
-		t.Setenv("PATH", t.TempDir()) // nothing is run
-		if e, err := checkEngineLink("podman"); err != nil || !e.local {
+	t.Run("on Linux, podman itself", func(t *testing.T) {
+		podman(t, false, "echo false", "farm")
+		if e, err := checkEngineLink("podman"); err != nil || !e.local ||
+			e.endpoint != "podman on this machine" {
 			t.Errorf("checkEngineLink = %+v, %v; want podman on this machine", e, err)
 		}
+	})
+	t.Run("on Linux, a client of its default connection", func(t *testing.T) {
+		podman(t, false, "echo true", "farm")
+		_, err := checkEngineLink("podman")
+		wantLinkError(t, err, partEngine, "the podman engine is at "+
+			"ssh://me@192.168.1.9:22/run/podman.sock (podman's default connection farm), "+
+			"not on this machine", "podman system connection default")
+		podman(t, false, "echo true", "podman-machine-default")
+		if e, err := checkEngineLink("podman"); err != nil || !e.local {
+			t.Errorf("checkEngineLink = %+v, %v; want the local connection", e, err)
+		}
+	})
+	t.Run("on Linux, a mode podman does not report", func(t *testing.T) {
+		podman(t, false, "echo 'Cannot connect to Podman' >&2; exit 125", "farm")
+		_, err := checkEngineLink("podman")
+		wantLinkError(t, err, partEngine, "could not tell where the podman engine is "+
+			"(`podman info --format {{.Host.ServiceIsRemote}}` failed: ",
+			"check the runtime: podman info --format {{.Host.ServiceIsRemote}}")
 	})
 }
 
@@ -283,6 +314,97 @@ func TestRelayNamespaceScript(t *testing.T) {
 	if strings.Index(s, "--dport 53") > strings.Index(s, "-j REJECT") {
 		t.Error("the relay's resolvers come after the refused blocks")
 	}
+	// The namespace is dumped before warden's rules and after them.
+	if before, after, ok := strings.Cut(s, relayApplied); !ok ||
+		!strings.Contains(before, dumpScript) || strings.Contains(before, "ip6tables -P") ||
+		!strings.HasSuffix(after, dumpScript) {
+		t.Errorf("the relay namespace's script does not dump the namespace before "+
+			"and after its rules:\n%s", s)
+	}
+}
+
+// The relay's namespace must hold what the sidecar left there, less what was
+// there before it but the runtime's resolver: a rule a hook or a plugin put
+// there before warden's rules is refused, as one added after them.
+func TestRelayReference(t *testing.T) {
+	for _, rt := range []string{"docker", "podman"} {
+		before := readTestdata(t, "buildlink-dump-"+rt+"-relay-before.txt")
+		after := readTestdata(t, "buildlink-dump-"+rt+"-relay.txt")
+		if bad := compareDump("the relay's namespace", parseDump(after),
+			relayReference(before, after)); bad != "" {
+			t.Errorf("%s: %s", rt, bad)
+		}
+		// A hook let the relay reach everything before warden's rules: the
+		// rule stays first in OUTPUT, ahead of warden's REJECTs.
+		hook := "table ip filter {\n\tchain OUTPUT {\n\t\ttype filter hook output " +
+			"priority filter; policy accept;\n\t\tcounter accept\n\t}\n}\n## ipv6\n"
+		hooked := strings.Replace(before, "## ipv6\n", hook, 1)
+		filterOutput := "type filter hook output priority filter; policy accept;\n"
+		hookedAfter := strings.Replace(after, filterOutput,
+			filterOutput+"\t\tcounter accept\n", 1)
+		if bad := compareDump("the relay's namespace", parseDump(hookedAfter),
+			relayReference(hooked, hookedAfter)); bad != "the relay's namespace has a "+
+			"rule warden did not add: nft: counter accept" {
+			t.Errorf("%s, a rule before isolation: %q", rt, bad)
+		}
+	}
+	for before, foreign := range map[string]string{
+		// docker's resolver in the legacy backend is the runtime's.
+		"## iptables-legacy\n*nat\n:OUTPUT ACCEPT [0:0]\n:DOCKER_OUTPUT - [0:0]\n" +
+			"-A OUTPUT -d 127.0.0.11/32 -j DOCKER_OUTPUT\n" +
+			"-A DOCKER_OUTPUT -d 127.0.0.11/32 -p udp -m udp --dport 53 -j DNAT " +
+			"--to-destination 127.0.0.11:58302\n" +
+			"-A DOCKER_POSTROUTING -s 127.0.0.11/32 -p udp -m udp --sport 58302 -j SNAT " +
+			"--to-source :53\nCOMMIT\n": "",
+		// Any other nat rule is not, nor a filter rule naming 127.0.0.11.
+		"## iptables-legacy\n*nat\n-A OUTPUT -p tcp -j DNAT --to-destination " +
+			"10.0.0.1\nCOMMIT\n": "iptables-legacy: -A OUTPUT -p tcp -j DNAT " +
+			"--to-destination 10.0.0.1",
+		"## iptables-legacy\n*filter\n-A OUTPUT -d 127.0.0.11/32 -j ACCEPT\nCOMMIT\n": "iptables-legacy: -A OUTPUT -d 127.0.0.11/32 -j ACCEPT",
+		"## nft\ntable ip filter {\n\tchain OUTPUT {\n\t\tip daddr 127.0.0.11 accept\n" +
+			"\t}\n}\n": "nft: ip daddr 127.0.0.11 accept",
+		"## nft\ntable inet hook {\n\tchain out {\n\t\ttype filter hook output " +
+			"priority -10; policy accept;\n\t\tip daddr 10.0.0.0/8 accept\n\t}\n}\n" +
+			"table ip nat {\n\tchain OUTPUT {\n\t\tip daddr 127.0.0.11 counter jump " +
+			"DOCKER_OUTPUT\n\t}\n}\n": "nft: ip daddr 10.0.0.0/8 accept",
+	} {
+		// The namespace after isolation still holds what was there before.
+		after := before + "## nft\ntable ip filter {\n\tchain OUTPUT {\n\t\toifname " +
+			"\"lo\" counter accept\n\t}\n}\n"
+		bad := compareDump("ns", parseDump(after), relayReference(before, after))
+		if want := "ns has a rule warden did not add: " + foreign; (foreign == "" &&
+			bad != "") || (foreign != "" && bad != want) {
+			t.Errorf("before\n%s\ncompareDump = %q, want %q", before, bad, foreign)
+		}
+	}
+}
+
+// isolateRelay keeps what the relay's namespace must hold, from the dumps
+// the sidecar printed before and after its rules, and fails when it printed
+// no such pair.
+func TestIsolateRelay(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	_, _ = fakeCLI(t, `"container run") cat '`+out+`' ;;`)
+	before := readTestdata(t, "buildlink-dump-docker-relay-before.txt")
+	after := readTestdata(t, "buildlink-dump-docker-relay.txt")
+	if err := os.WriteFile(out, []byte(before+relayApplied+"\n"+after), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &build{relayContainer: "warden-relay-k3v9x2ab", netnsImage: "warden-netns"}
+	if err := b.isolateRelay(); err != nil {
+		t.Fatal(err)
+	}
+	if bad := compareDump("ns", parseDump(after), b.relayWant); bad != "" {
+		t.Errorf("relayWant: %s", bad)
+	}
+	if err := os.WriteFile(out, []byte(after), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.isolateRelay(); err == nil || !strings.Contains(err.Error(),
+		"the sidecar printed no") {
+		t.Errorf("isolateRelay = %v, want the missing dump's error", err)
+	}
 }
 
 func readTestdata(t *testing.T, name string) string {
@@ -321,10 +443,6 @@ func TestNamespaceDumps(t *testing.T) {
 		if bad := compareDump("the build's namespace", gone, ref); !strings.Contains(bad,
 			"lacks a rule warden added") {
 			t.Errorf("%s: a rule gone: %q", rt, bad)
-		}
-		relay := parseDump(readTestdata(t, "buildlink-dump-"+rt+"-relay.txt"))
-		if bad := compareDump("the relay's namespace", relay, relay); bad != "" {
-			t.Errorf("%s relay: %s", rt, bad)
 		}
 	}
 }
@@ -370,6 +488,69 @@ func TestNetworkProblem(t *testing.T) {
 		if got := networkProblem(out, "100.64.87.8/29"); got != want {
 			t.Errorf("networkProblem(%s) = %q, want %q", out, got, want)
 		}
+	}
+}
+
+// The build network is created with IPv6 off: docker and podman are told
+// so whatever their defaults say; finch (nerdctl) has no such flag, and its
+// networks have IPv6 only when asked (decision 5).
+func TestBuildNetworkCreatedWithoutIPv6(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake runtime is a POSIX shell script")
+	}
+	for rt, want := range map[string]string{
+		"docker": "network create --driver bridge --subnet 100.64.87.8/29 --ipv6=false " +
+			"warden-k3v9x2ab",
+		"podman": "network create --driver bridge --subnet 100.64.87.8/29 --ipv6=false " +
+			"warden-k3v9x2ab",
+		"finch": "network create --driver bridge --subnet 100.64.87.8/29 warden-k3v9x2ab",
+	} {
+		dir := t.TempDir()
+		log := filepath.Join(dir, "calls")
+		writeScript(t, filepath.Join(dir, rt), "#!/bin/sh\necho \"$*\" >> '"+log+"'\n")
+		old := ctrctl.Cli
+		ctrctl.Cli = []string{filepath.Join(dir, rt)}
+		err := networkCreate("100.64.87.8/29", "warden-k3v9x2ab")
+		ctrctl.Cli = old
+		if calls, _ := os.ReadFile(log); err != nil || string(calls) != want+"\n" {
+			t.Errorf("%s: networkCreate ran %q, %v; want %q", rt, calls, err, want)
+		}
+	}
+}
+
+// A member of the build network other than the build's holder and relay
+// refuses the build, naming it, with the fix (decision 8).
+func TestCheckNetworkStrayMember(t *testing.T) {
+	dir := t.TempDir()
+	inspect := filepath.Join(dir, "inspect.json")
+	if err := os.WriteFile(inspect, []byte(readTestdata(t,
+		"buildlink-network-docker.json")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	members := filepath.Join(dir, "members")
+	_, _ = fakeCLI(t, `"network inspect") cat '`+inspect+`' ;;
+"container ls") cat '`+members+`' ;;`)
+	b := &build{buildID: "k3v9x2ab", isolatedNetwork: "warden-k3v9x2ab",
+		subnet: subnet{CIDR: "100.64.87.8/29"}}
+	sound := "warden-holder-k3v9x2ab\nwarden-relay-k3v9x2ab\n"
+	if err := os.WriteFile(members, []byte(sound), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.checkNetwork(); err != nil {
+		t.Errorf("checkNetwork with the holder and the relay = %v, want nil", err)
+	}
+	if err := os.WriteFile(members, []byte(sound+"warden-stray-k3v9x2ab\n"),
+		0o644); err != nil {
+		t.Fatal(err)
+	}
+	var fe *driver.FixableError
+	if err := b.checkNetwork(); !errors.As(err, &fe) ||
+		fe.Error() != "build link: build network: network warden-k3v9x2ab has member "+
+			"warden-stray-k3v9x2ab" ||
+		fe.Fix != "remove warden-stray-k3v9x2ab from the network; warden clean "+
+			"removes a build's leftovers" {
+		t.Errorf("checkNetwork with a stray member = %v, want the build network's "+
+			"error naming it", err)
 	}
 }
 

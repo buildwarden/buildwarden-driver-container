@@ -95,11 +95,14 @@ var relayRefused = []string{"0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8",
 // relay-started: loopback, replies and its own resolvers on port 53 are
 // accepted; new connections to relayRefused are rejected, so the relay
 // answers such a request at once (502), as a host-mode relay does; the
-// rest, the internet, is the relay's. The runtime's own rules there (docker's resolver)
-// are kept: the relay resolves through them. It prints the namespace's dump,
-// which the check compares with.
+// rest, the internet, is the relay's. The runtime's resolver rules there
+// (docker's redirection of 127.0.0.11) are kept: the relay resolves through
+// them. It prints the namespace's dump before its rules and after them,
+// separated by relayApplied, from which relayReference makes what the check
+// compares with.
 func relayNamespaceScript() string {
-	return "set -e\n" + ipv6Off + `iptables -A OUTPUT -o lo -j ACCEPT
+	return "set -e\n" + dumpScript + "echo '" + relayApplied + "'\n" + ipv6Off +
+		`iptables -A OUTPUT -o lo -j ACCEPT
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT
 for ns in $(awk '$1 == "nameserver" && $2 !~ /:/ { print $2 }' /etc/resolv.conf); do
   iptables -A OUTPUT -d "$ns" -p udp --dport 53 -j ACCEPT
@@ -123,6 +126,10 @@ if [ -d /proc/sys/net/ipv6/conf ]; then
 fi
 `
 
+// relayApplied is the line relayNamespaceScript prints between the relay
+// namespace's dump before its rules and the dump after them.
+const relayApplied = "==== warden applied its rules"
+
 // namespaceDump is a namespace as dumpScript reads it: its rules, a line
 // each, and the interfaces whose IPv6 is not disabled.
 type namespaceDump struct {
@@ -135,19 +142,30 @@ type namespaceDump struct {
 // ruleset are equal.
 func parseDump(out string) namespaceDump {
 	var d namespaceDump
-	section := ""
+	d.ipv6 = scanDump(out, func(section, _, line string) {
+		d.rules = append(d.rules, section+": "+line)
+	})
+	return d
+}
+
+// scanDump calls rule for each line of dumpScript's output that parseDump
+// keeps, with its section, the table it is in ("nat" in iptables-save's
+// form, "ip nat" in nft's) and the line, and returns the interfaces whose
+// IPv6 is not disabled.
+func scanDump(out string, rule func(section, table, line string)) (ipv6 []string) {
+	section, table, depth := "", "", 0
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "":
 			continue
 		case strings.HasPrefix(line, "## "):
-			section = strings.TrimPrefix(line, "## ")
+			section, table, depth = strings.TrimPrefix(line, "## "), "", 0
 			continue
 		case section == "ipv6":
 			if f := strings.Fields(line); len(f) == 2 && f[1] != "1" {
 				iface := strings.TrimPrefix(f[0], "/proc/sys/net/ipv6/conf/")
-				d.ipv6 = append(d.ipv6, strings.TrimSuffix(iface, "/disable_ipv6"))
+				ipv6 = append(ipv6, strings.TrimSuffix(iface, "/disable_ipv6"))
 			}
 			continue
 		case strings.HasPrefix(line, "#"):
@@ -156,9 +174,83 @@ func parseDump(out string) namespaceDump {
 		if i := strings.LastIndex(line, " ["); i >= 0 && strings.HasSuffix(line, "]") {
 			line = line[:i]
 		}
-		d.rules = append(d.rules, section+": "+line)
+		table = tableOf(line, table, depth)
+		rule(section, table, line)
+		if section == "nft" {
+			depth += strings.Count(line, "{") - strings.Count(line, "}")
+			if depth <= 0 {
+				table, depth = "", 0
+			}
+		}
 	}
-	return d
+	return ipv6
+}
+
+// tableOf is the table a dump's line opens, iptables-save's *<table> or, at
+// nft's top level (depth 0), table <family> <name> {; else table, the one it
+// is in.
+func tableOf(line, table string, depth int) string {
+	switch {
+	case strings.HasPrefix(line, "*"):
+		return strings.TrimPrefix(line, "*")
+	case depth == 0 && strings.HasPrefix(line, "table ") && strings.HasSuffix(line, " {"):
+		return strings.TrimSuffix(strings.TrimPrefix(line, "table "), " {")
+	}
+	return table
+}
+
+// relayReference is what the relay's namespace must hold from now on, as
+// the sidecar printed it before its rules (before) and after them (after):
+// the dump after, less each rule the namespace held before that is not the
+// runtime's resolver. A rule an OCI hook, a CNI plugin or a runtime default
+// put there before isolation is then one warden did not add, which the
+// check refuses, as it does one added later.
+func relayReference(before, after string) namespaceDump {
+	var foreign []string
+	scanDump(before, func(section, table, line string) {
+		if !structuralLine(line) && !resolverRule(table, line) {
+			foreign = append(foreign, section+": "+line)
+		}
+	})
+	want := parseDump(after)
+	want.rules = slices.DeleteFunc(want.rules, func(r string) bool {
+		return slices.Contains(foreign, r)
+	})
+	return want
+}
+
+// structuralLine reports whether a dump's line is its frame, which matches
+// no packet: a table, a chain and its policy, or the end of either, in
+// iptables-save's form or nft's.
+func structuralLine(line string) bool {
+	switch {
+	case line == "COMMIT", line == "}":
+		return true
+	case strings.HasPrefix(line, "*"), strings.HasPrefix(line, ":"):
+		return true
+	case strings.HasPrefix(line, "table "), strings.HasPrefix(line, "chain "):
+		return strings.HasSuffix(line, " {")
+	case strings.HasPrefix(line, "type "):
+		return strings.Contains(line, " hook ") && strings.HasSuffix(line, ";")
+	}
+	return false
+}
+
+// resolverRule reports whether a line of the table is the runtime's
+// resolver: docker's nat rules that send the relay's queries to 127.0.0.11
+// to its embedded DNS server and back. They match that address alone, on
+// the relay's own loopback.
+func resolverRule(table, line string) bool {
+	if table != "nat" && table != "ip nat" {
+		return false
+	}
+	if strings.HasPrefix(line, "ip daddr 127.0.0.11 ") ||
+		strings.HasPrefix(line, "ip saddr 127.0.0.11 ") {
+		return true
+	}
+	f := strings.Fields(line)
+	return len(f) > 4 && f[0] == "-A" && (f[2] == "-d" || f[2] == "-s") &&
+		f[3] == "127.0.0.11/32"
 }
 
 // compareDump is what is unsound in got, a namespace that should hold
@@ -224,7 +316,7 @@ func (b *build) checkBuildLink() error {
 		return err
 	}
 	return b.checkNamespace(partRelayNS, "container:"+b.relayContainer,
-		"the relay's namespace", b.relayDump)
+		"the relay's namespace", b.relayWant)
 }
 
 // checkNamespace reads the namespace netns and refuses the build when it is

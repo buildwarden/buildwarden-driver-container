@@ -17,5 +17,8 @@ func faultNetworkArgs() []string { return nil }
 // unchanged.
 func faultCreateArgs(args []string, _ string) []string { return args }
 
+// faultBeforeRelayIsolation adds nothing to the relay's namespace.
+func faultBeforeRelayIsolation(*build) error { return nil }
+
 // faultBeforeCheck breaks nothing before the per-build check.
 func faultBeforeCheck(*build) error { return nil }

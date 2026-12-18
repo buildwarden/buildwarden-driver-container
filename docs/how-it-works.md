@@ -64,8 +64,11 @@ resolve the runtime (--runtime, WARDEN_CTR_CLI, [driver.container] cli, else
 the engine (probe of run, run, doctor; not clean, reap, attach):
     docker: DOCKER_HOST, else `docker context inspect` (DOCKER_CONTEXT or
     the current context); podman: CONTAINER_HOST, else, on Linux with no
-    CONTAINER_CONNECTION, podman itself, else `podman system connection
-    list` (CONTAINER_CONNECTION's or the default); finch: local
+    CONTAINER_CONNECTION, `podman info --format
+    {{.Host.ServiceIsRemote}}`: false -> podman itself; true -> as below;
+    anything else -> fixable "could not tell where the podman engine is";
+    else `podman system connection list` (CONTAINER_CONNECTION's or the
+    default); finch: local
     unix://, npipe://, fd://, or ssh/tcp/http(s) to loopback -> local
     anything else, or no endpoint -> fixable "build link: engine: the
     <rt> engine is at <endpoint> (<source>), not on this machine"; the
@@ -99,8 +102,11 @@ isolate the relay:
                                              # loopback elsewhere, 0/8, RFC 1918,
                                              # 169.254/16, 224.0.0/24,
                                              # 100.100.100.200, 100.64.87.0/24;
-                                             # the rest ACCEPT; then dumps them
-    relay dump := what it printed
+                                             # the rest ACCEPT; dumps the
+                                             # namespace before and after them
+    relay reference := the dump after, less each line of the dump before
+        but the frame (tables, chains, policies) and docker's resolver (nat
+        rules to or from 127.0.0.11)
 
 isolate the build:
     holder := run warden-holder              # does nothing; owns the network
@@ -133,7 +139,7 @@ fixable "build link: <part>: <what>"; teardown; the build never starts):
     build container: container inspect (finch: --mode=native): no NET_RAW
         or NET_ADMIN, not privileged, no-new-privileges, no namespace of
         the host's, no mount but the image's VOLUMEs, no device
-    relay namespace: the sidecar's dump of it equals the relay dump
+    relay namespace: the sidecar's dump of it equals the relay reference
     all of it comes before relay-started, so a refusal is DRV-54's first row
 
 report relay-started; the claim

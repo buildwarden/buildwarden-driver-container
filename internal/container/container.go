@@ -77,9 +77,9 @@ type build struct {
 	outputDir       string
 	subnet          subnet
 	isolatedNetwork string
-	// relayDump is the relay's namespace as the sidecar left it, which the
-	// per-build check compares with.
-	relayDump namespaceDump
+	// relayWant is what the relay's namespace must hold (relayReference),
+	// which the per-build check compares with.
+	relayWant namespaceDump
 	// strays are containers a fault added (buildlinkfault), removed at
 	// teardown.
 	strays []string
@@ -484,13 +484,21 @@ func (b *build) isolate() error {
 
 // isolateRelay bounds the relay container's egress (relayNamespaceScript)
 // from the privileged sidecar in its namespace, before relay-started, and
-// keeps what the namespace then holds for the per-build check.
+// keeps what the namespace must then hold for the per-build check.
 func (b *build) isolateRelay() error {
+	if err := faultBeforeRelayIsolation(b); err != nil {
+		return err
+	}
 	out, err := b.sidecar("container:"+b.relayContainer, relayNamespaceScript())
 	if err != nil {
 		return fmt.Errorf("relay isolation failed: %w", err)
 	}
-	b.relayDump = parseDump(out)
+	before, after, ok := strings.Cut(out, relayApplied+"\n")
+	if !ok {
+		return fmt.Errorf("relay isolation failed: the sidecar printed no %q line: %s",
+			relayApplied, firstLine([]byte(out)))
+	}
+	b.relayWant = relayReference(before, after)
 	return nil
 }
 

@@ -35,9 +35,11 @@ type engine struct {
 // resolveEngine returns the engine the runtime rt reaches: docker from
 // DOCKER_HOST, else its current context (DOCKER_CONTEXT or the one selected);
 // podman from CONTAINER_HOST, else CONTAINER_CONNECTION's connection, else
-// its default connection where podman always runs remote (macOS, Windows);
-// finch always runs its own. It runs only the runtime's local configuration
-// commands, never an engine call.
+// its default connection whenever podman is a client of a service (always
+// on macOS and Windows; on Linux, as podman reports it); finch always runs
+// its own. It runs the runtime's local configuration commands, and on Linux
+// podman's report of its mode, which asks the service only when podman is
+// already its client.
 func resolveEngine(rt string) (engine, error) {
 	switch rt {
 	case "docker":
@@ -76,8 +78,15 @@ func podmanEngine() (engine, error) {
 			fix: "unset CONTAINER_HOST"}), nil
 	}
 	want := os.Getenv("CONTAINER_CONNECTION")
-	if want == "" && podmanRunsLocally {
-		return engine{endpoint: "podman on this machine", from: "podman", local: true}, nil
+	if want == "" && !podmanAlwaysRemote {
+		remote, err := podmanIsRemote()
+		if err != nil {
+			return engine{}, err
+		}
+		if !remote {
+			return engine{endpoint: "podman on this machine", from: "podman",
+				local: true}, nil
+		}
 	}
 	out, err := runtimeConfig("podman", "system", "connection", "list", "--format",
 		"{{.Name}}\t{{.URI}}\t{{.Default}}")
@@ -118,10 +127,29 @@ func podmanEngine() (engine, error) {
 const connectionFix = "unset CONTAINER_CONNECTION, or set it to a connection on this " +
 	"machine (podman system connection list)"
 
-// podmanRunsLocally is whether podman runs its containers itself when no
-// variable names a connection: on Linux it does; on macOS and Windows podman
-// is a client of its machine, by its default connection. Tests set it.
-var podmanRunsLocally = runtime.GOOS == "linux"
+// podmanAlwaysRemote is whether podman is always a client of a service, by
+// its default connection when no variable names one: on macOS and Windows,
+// of its machine. On Linux podman runs its containers itself unless it is
+// told otherwise (podmanIsRemote). Tests set it.
+var podmanAlwaysRemote = runtime.GOOS != "linux"
+
+// podmanInfoRemote is podman's own report of whether it is a client of a
+// service: podman-remote, or containers.conf's [engine] remote = true, with
+// no variable set.
+var podmanInfoRemote = []string{"info", "--format", "{{.Host.ServiceIsRemote}}"}
+
+// podmanIsRemote asks podman whether it is a client of a service, in which
+// case it reaches its default connection. Run by podman itself, the query
+// asks no service; run as a client, it asks the service, so one that does
+// not answer leaves the engine unknown, and the build is refused.
+func podmanIsRemote() (bool, error) {
+	out, err := runtimeConfig("podman", podmanInfoRemote...)
+	if err == nil && (out == "true" || out == "false") {
+		return out == "true", nil
+	}
+	return false, unreadEngine("podman", "podman "+strings.Join(podmanInfoRemote, " "),
+		err, out)
+}
 
 // runtimeConfig runs a runtime's command that reads its own configuration,
 // within doctorTimeout, and returns its trimmed standard output.

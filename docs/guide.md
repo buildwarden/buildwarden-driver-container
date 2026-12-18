@@ -163,11 +163,11 @@ starts:
 
 | Part | Sound when |
 |---|---|
-| `engine` | the runtime's engine is on this machine: a unix socket or a named pipe, or ssh or tcp to a loopback address (podman machine, a VM here). It is the endpoint the runtime resolves: docker's `DOCKER_HOST`, else `DOCKER_CONTEXT` or its current context; podman's `CONTAINER_HOST`, else `CONTAINER_CONNECTION` or its default connection (on Linux, podman itself with neither set); finch is always local |
+| `engine` | the runtime's engine is on this machine: a unix socket or a named pipe, or ssh or tcp to a loopback address (podman machine, a VM here). It is the endpoint the runtime resolves: docker's `DOCKER_HOST`, else `DOCKER_CONTEXT` or its current context; podman's `CONTAINER_HOST`, else `CONTAINER_CONNECTION` or its default connection (on Linux, with neither set, podman itself, unless `podman info` reports it a client of a service: podman-remote, or `remote = true` under `[engine]` in `containers.conf`); finch is always local |
 | `build network` | `warden-<id>` has the build's /29, no IPv6, and no member but the build's namespace holder and relay |
 | `build namespace` | the holder's namespace has exactly the driver's rules, in both netfilter backends (legacy and nftables), and IPv6 off: the rules the runtime put there are removed; DNS, HTTP and HTTPS to any address go to the relay; the build reaches only the relay's ports 53, 80, 443 and 8300 and its own loopback (not docker's resolver on 127.0.0.11); nothing reaches the build unasked |
 | `build container` | the runtime created it as asked, whatever its defaults add: without `NET_RAW` or `NET_ADMIN`, not privileged, with no-new-privileges, sharing no namespace with the host, with no mount but its image's own volumes, and no device |
-| `relay namespace` | the relay's namespace has exactly the driver's rules and IPv6 off: the relay reaches name servers of its own `resolv.conf` on port 53, and never loopback elsewhere, private or link-local addresses, the cloud metadata addresses, or `100.64.87.0/24` (every build's network) |
+| `relay namespace` | the relay's namespace has exactly the driver's rules and IPv6 off, besides the runtime's resolver (docker's redirection of `127.0.0.11`, which the relay resolves names through): a rule the runtime, a hook or a plugin put there before the driver's rules is refused, as is one added after them; the relay reaches name servers of its own `resolv.conf` on port 53, and never loopback elsewhere, private or link-local addresses, the cloud metadata addresses, or `100.64.87.0/24` (every build's network) |
 
 The check uses the build's own privilege, the runtime's engine, through
 which the driver already runs its privileged init container, so it sees
