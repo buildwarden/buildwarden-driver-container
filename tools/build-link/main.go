@@ -6,9 +6,10 @@
 // built with the tag buildlinkfault beside warden, under
 // dist/build-link-fault, one fault (WARDEN_BUILDLINK_FAULT) per build.
 //
-// It prints one line per case, "<case id> <what> : pass|fail|not run (<why>)",
-// writes each case's commands, exit codes and output under -out, and exits 0
-// when no case failed, 1 when a case failed, and 2 when it could not start.
+// It prints one line per case, "<case id> <what> : pass|fail|not run (<why>;
+// <why it may be skipped>)", writes each case's commands, exit codes and
+// output under -out, and exits 0 when no case failed, 1 when a case failed,
+// and 2 when it could not start.
 // A case it cannot run here is "not run", a pass, only when this platform
 // cannot run it by its nature (expectedSkip) or BUILD_LINK_ALLOW_SKIP names
 // it, as CI's job does for its own; any other case not run fails, with the
@@ -31,6 +32,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -670,8 +672,8 @@ func (r *run) remoteEngine() {
 }
 
 // shellCase runs the probe with targets in warden shell, under script(1)
-// for its terminal: the shell fetches the probe from the build's context
-// through the relay, runs it and exits.
+// for its terminal: once the shell shows its prompt, the shell fetches the
+// probe from the build's context through the relay, runs it and exits.
 func (r *run) shellCase(id, what string, targets []string, want map[string][]string) {
 	if _, err := exec.LookPath("script"); err != nil || runtime.GOOS == "windows" {
 		r.report(id, what, nil, "no script(1) here")
@@ -694,8 +696,8 @@ func (r *run) shellCase(id, what string, targets []string, want map[string][]str
 	// The terminal stays open until the shell exits on its own: its input
 	// ending first would end the session under the probe.
 	stdin, err := cmd.StdinPipe()
-	var b bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &b, &b
+	out := newShellOutput()
+	cmd.Stdout, cmd.Stderr = out, out
 	if err == nil {
 		err = cmd.Start()
 	}
@@ -703,17 +705,68 @@ func (r *run) shellCase(id, what string, targets []string, want map[string][]str
 		r.report(id, what, []string{err.Error()}, "")
 		return
 	}
-	line := "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; " +
-		"wget -q -O /tmp/probe http://cwd/probe && chmod 0755 /tmp/probe && " +
-		"/tmp/probe check " + strings.Join(targets, " ") + "; exit\n"
-	_, _ = io.WriteString(stdin, line)
 	stop := time.AfterFunc(15*time.Minute, func() { _ = cmd.Process.Kill() })
-	err = cmd.Wait()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	var problems []string
+	// What the terminal is given before the shell reads it may be lost: on
+	// macOS it is echoed and never reaches the shell. So the line goes in
+	// only once the shell's prompt shows that it reads.
+	select {
+	case <-out.ready:
+		line := "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; " +
+			"wget -q -O /tmp/probe http://cwd/probe && chmod 0755 /tmp/probe && " +
+			"/tmp/probe check " + strings.Join(targets, " ") + "; exit\n"
+		_, _ = io.WriteString(stdin, line)
+		err = <-exited
+	case err = <-exited:
+		problems = append(problems, "warden shell showed no shell prompt")
+	}
 	stop.Stop()
-	res := r.record(id, nil, cmd.Args, b.Bytes(), err)
-	problems := expect(probeLines(res.out), want)
+	res := r.record(id, nil, cmd.Args, out.bytes(), err)
+	problems = append(expect(probeLines(res.out), want), problems...)
 	if res.code != 0 {
 		problems = append(problems, fmt.Sprintf("warden shell exited %d", res.code))
 	}
 	r.report(id, what, problems, "")
+}
+
+// shellOutput is warden shell's output under script(1). Its ready closes
+// once the output shows the shell's prompt (shellReady).
+type shellOutput struct {
+	mu    sync.Mutex
+	b     bytes.Buffer
+	ready chan struct{}
+	seen  bool
+}
+
+func newShellOutput() *shellOutput { return &shellOutput{ready: make(chan struct{})} }
+
+func (o *shellOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	n, err := o.b.Write(p)
+	if !o.seen && shellReady(o.b.String()) {
+		o.seen = true
+		close(o.ready)
+	}
+	return n, err
+}
+
+func (o *shellOutput) bytes() []byte {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return bytes.Clone(o.b.Bytes())
+}
+
+// shellPrompt is a shell's prompt as the last of its output, waiting for a
+// line: "# " or "$ ", then any terminal queries the shell sends (busybox
+// sh's ESC[6n).
+var shellPrompt = regexp.MustCompile(`[#$] (\x1b\[[0-9;?]*[A-Za-z])*$`)
+
+// shellReady says whether warden shell's output so far ends in the shell's
+// prompt, after warden said it drops into the shell.
+func shellReady(out string) bool {
+	i := strings.LastIndex(out, "Dropping into shell")
+	return i >= 0 && shellPrompt.MatchString(out[i:])
 }

@@ -103,3 +103,62 @@ func TestAllowed(t *testing.T) {
 		t.Errorf("allowed(\" 1s,2s \") = %v, %v; want 1s and 2s", m, err)
 	}
 }
+
+// The shell's line goes in only once the shell shows its prompt, after
+// warden drops into it: before, macOS echoes it and the shell never reads it.
+func TestShellReady(t *testing.T) {
+	const drop = "[warden] Dropping into shell (exit to tear down)...\r\n"
+	for _, tc := range []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{"nothing yet", "", false},
+		{"warden still setting up", "[warden] Building image...\r\n", false},
+		{"dropped, no prompt yet", drop, false},
+		{"busybox's prompt and cursor query", drop + "/work # \x1b[6n", true},
+		{"a plain root prompt", drop + "/work # ", true},
+		{"a user's prompt", drop + "~ $ ", true},
+		{"a prompt before warden drops into the shell", "/work # " + drop, false},
+		{"a prompt not last", drop + "/work # echo\r\n", false},
+		{"a later drop resets", drop + "/work # " + drop, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shellReady(tc.out); got != tc.want {
+				t.Errorf("shellReady(%q) = %v, want %v", tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
+// shellOutput keeps every write, and its ready closes once, when the prompt
+// arrives, however the output is split.
+func TestShellOutput(t *testing.T) {
+	o := newShellOutput()
+	for _, w := range []string{"[warden] Dropping into ", "shell (exit to tear down)",
+		"...\r\n/work"} {
+		if _, err := o.Write([]byte(w)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-o.ready:
+			t.Fatalf("ready after %q", w)
+		default:
+		}
+	}
+	for _, w := range []string{" # ", "\x1b[6n", "echo\r\n", "/work # "} {
+		if _, err := o.Write([]byte(w)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-o.ready:
+		default:
+			t.Fatalf("not ready after %q", w)
+		}
+	}
+	want := "[warden] Dropping into shell (exit to tear down)...\r\n/work # " +
+		"\x1b[6necho\r\n/work # "
+	if got := string(o.bytes()); got != want {
+		t.Errorf("output %q, want %q", got, want)
+	}
+}
