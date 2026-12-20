@@ -1,0 +1,49 @@
+[
+    {
+        "Name": "warden-rec00001",
+        "Id": "8f3ba8d74a9f45afd7bcf3bd0fdd2b02f183ba9cab8862b07aa5db004e6b13e2",
+        "Created": "2026-12-18T05:05:12.412493989Z",
+        "Scope": "local",
+        "Driver": "bridge",
+        "EnableIPv4": true,
+        "EnableIPv6": false,
+        "IPAM": {
+            "Driver": "default",
+            "Options": {},
+            "Config": [
+                {
+                    "Subnet": "100.64.87.8/29",
+                    "Gateway": "100.64.87.9"
+                }
+            ]
+        },
+        "Internal": false,
+        "Attachable": false,
+        "Ingress": false,
+        "ConfigFrom": {
+            "Network": ""
+        },
+        "ConfigOnly": false,
+        "Options": {},
+        "Labels": {},
+        "Containers": {
+            "83cf5ed423fe681e468913330f5910167185d1a96524f98b3c836887322a49aa": {
+                "Name": "warden-holder-rec00001",
+                "EndpointID": "db36b54190a1f34d03c5b0095cbccb7d4d84d47583adfb557124e31063a8e678",
+                "MacAddress": "02:47:52:e7:42:8f",
+                "IPv4Address": "100.64.87.10/29",
+                "IPv6Address": ""
+            }
+        },
+        "Status": {
+            "IPAM": {
+                "Subnets": {
+                    "100.64.87.8/29": {
+                        "IPsInUse": 4,
+                        "DynamicIPsAvailable": 4
+                    }
+                }
+            }
+        }
+    }
+]

@@ -1,0 +1,25 @@
+## iptables-legacy
+## ip6tables-legacy
+## nft
+table ip nat {
+	chain DOCKER_OUTPUT {
+		ip daddr 127.0.0.11 tcp dport 53 counter xt target "DNAT"
+		ip daddr 127.0.0.11 udp dport 53 counter xt target "DNAT"
+	}
+
+	chain OUTPUT {
+		type nat hook output priority dstnat; policy accept;
+		ip daddr 127.0.0.11 counter jump DOCKER_OUTPUT
+	}
+
+	chain DOCKER_POSTROUTING {
+		ip saddr 127.0.0.11 tcp sport 40825 counter xt target "SNAT"
+		ip saddr 127.0.0.11 udp sport 54650 counter xt target "SNAT"
+	}
+
+	chain POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip daddr 127.0.0.11 counter jump DOCKER_POSTROUTING
+	}
+}
+## ipv6

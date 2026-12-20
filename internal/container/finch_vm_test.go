@@ -572,7 +572,7 @@ func doctorOnStoppedFinch(t *testing.T, named bool, state, setting, out, msg,
 	out = strings.ReplaceAll(out, "<file>", r.file)
 	fix = strings.ReplaceAll(fix, "<file>", r.file)
 	if msg == "" {
-		if err != nil || res.Blocked || got != out {
+		if got = withoutLinkLines(got); err != nil || res.Blocked || got != out {
 			t.Errorf("doctor = %v:\n%q\nwant unblocked:\n%q", err, got, out)
 		}
 		return

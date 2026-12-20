@@ -175,12 +175,14 @@ func TestCleanKeepsTheLiveBuilds(t *testing.T) {
 	}
 }
 
-// doctor names the runtime it resolved, and leaves ok to warden (DRV-25).
+// doctor names the runtime it resolved and reports each part of the build
+// link, and leaves ok to warden (DRV-25, DRV-82).
 func TestDoctorNamesTheRuntime(t *testing.T) {
 	dockerOnPath(t, dockerAnswers)
 	res, out, err := callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{Contract: 1,
 		Args: []string{}})
-	if err != nil || res.Blocked || out != "container runtime: docker\n" {
+	want := "container runtime: docker\n" + linkLines("unix:///var/run/docker.sock")
+	if err != nil || res.Blocked || out != want {
 		t.Errorf("doctor = %+v, %v:\n%q", res, err, out)
 	}
 }

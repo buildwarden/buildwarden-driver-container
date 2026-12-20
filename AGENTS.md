@@ -17,8 +17,8 @@ it imports at the commit `go.mod` pins. It moved here from
 |---|---|
 | What a user sees: the runtime and its selection, finch's VM, concurrent builds, the messages, building from source, `bug_url` | [`docs/guide.md`](docs/guide.md) |
 | How the driver works, as pseudocode | [`docs/how-it-works.md`](docs/how-it-works.md) |
-| The commands | `make build` (`dist/warden-driver-container`), `make warden` (`dist/warden` at the pin), `make driver-conformance`, `make test`, `make lint`, `make tidy`, `make clean`; [`Makefile`](Makefile), and the guide's "Building from source" |
-| The code | [`internal/container`](internal/container) (the driver; its support images' Containerfiles under `images/`), [`cmd/warden-driver-container`](cmd/warden-driver-container) (its `main`, and the contract's static tier as a test), [`cmd/warden-pause`](cmd/warden-pause) (the namespace holder's program) |
+| The commands | `make build` (`dist/warden-driver-container`), `make warden` (`dist/warden` at the pin), `make driver-conformance`, `make build-link` (the build link's native cases), `make test`, `make lint`, `make tidy`, `make clean`; [`Makefile`](Makefile), and the guide's "Building from source" |
+| The code | [`internal/container`](internal/container) (the driver; its support images' Containerfiles under `images/`), [`cmd/warden-driver-container`](cmd/warden-driver-container) (its `main`, and the contract's static tier as a test), [`cmd/warden-pause`](cmd/warden-pause) (the namespace holder's program), [`tools/build-link`](tools/build-link) (`make build-link`, and the probe it gives each build) |
 | The driver contract, the bootstrap model and the standards (GLOBAL-, UX-, TEST-, BOOT-, FLOW- rules), until they move here; the paths the code's comments name (`specs/`, `docs/development/`) are there | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden): `specs/driver-contract/v1.md`, `docs/development/` |
 | The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
 | How work is designed, queued, reviewed and merged | `LOOP.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow); this repository's profile is [`loop-profile.yaml`](loop-profile.yaml) |
@@ -73,6 +73,9 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   names on Windows): `driver list` and `doctor`, a default build, the
   interruptions (on Windows, Ctrl-C and the driver or warden killed), and
   `make driver-conformance` with that runtime and `--skip shell`.
+- **`linux-any`**: a Linux machine with docker and podman, each rootful and
+  rootless: the `container-any` cases with each configuration it has, each
+  run naming its configuration in the evidence.
 
 On either host, a case run again with buildwarden's warden and driver at the
 pin gives the same outcome and messages, apart from paths, build IDs,
