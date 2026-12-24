@@ -20,6 +20,8 @@ native:
   unaffected:
     macos-finch: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,
                   LICENSE, .gitignore, loop-profile.yaml]
+    macos-any: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,
+                LICENSE, .gitignore, loop-profile.yaml]
     container-any: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,
                     LICENSE, .gitignore, loop-profile.yaml]
     linux-any: [docs/, .github/, .entire/, README.md, AGENTS.md, CLAUDE.md,

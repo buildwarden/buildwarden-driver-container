@@ -22,13 +22,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Build and every test on each system the driver runs on. make test runs
-  # the driver contract's static tier, with a fake runtime and with none.
+  # Build and every test on Linux and Windows. make test runs the driver
+  # contract's static tier, with a fake runtime and with none. macOS is not
+  # here: GitHub often gives a macOS job no runner and cancels it, which turns
+  # ci-ok red with no code at fault. A Mac runs the same commands in native
+  # validation (AGENTS.md, macos-any).
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
