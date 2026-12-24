@@ -18,6 +18,7 @@ starts.
 
 - Finch, Podman, or Docker
 - Works on: macOS, Linux, Windows — any platform with a container runtime
+- Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
 
 No additional setup is needed beyond installing a container runtime.
 
@@ -118,6 +119,129 @@ precedence, the commands that check the value and the error.
 - The rules of both namespaces are applied by a one-shot init container, and
   each build checks them, with the rest of its build link, before it starts
   ([The build link](#the-build-link))
+
+## The relay
+
+The relay is a program of its own,
+[buildwarden/buildwarden-relay](https://github.com/buildwarden/buildwarden-relay),
+and the driver runs a release of it. With nothing set, that is the one this
+version of the driver pins,
+`https://github.com/buildwarden/buildwarden-relay/releases/download/v0.1.0-dev.2/`.
+The first build downloads its Linux binary for this machine's architecture
+and makes a small image of it, which holds the binary and nothing else:
+
+```text
+[warden] Downloading relay 0.1.0-dev.2 from https://github.com/buildwarden/buildwarden-relay/releases/download/v0.1.0-dev.2/
+[warden] Building relay image: warden-relay-image:2ee0093c491dbf5c
+```
+
+Later builds use both again and print neither line; each still reads the
+release's manifest, so it needs the source. The binary is kept in warden's
+cache directory, which `warden clean --cache` empties. The image is named by
+its content and kept by the runtime, like the driver's other images: `warden
+clean` leaves it, and the runtime's own `image rm` removes it.
+
+### Another release, a mirror, or your own relay
+
+The three common keys, in `[driver.container]` or in `[driver]`, say where
+the release comes from, what is taken of it and what is checked:
+
+```toml
+[driver.container]
+relay_source = "https://mirror.example/relay/v0.4.0/"
+relay_verify = "manifest"
+```
+
+| Key | What it is | Unset |
+|---|---|---|
+| `relay_source` | an `https` URL or a path: a release's base or directory, its `relay-release.json`, or one relay binary | the release above |
+| `relay_shapes` | what to take of the release, in order. This driver runs one entry, `binary:linux/native`, the Linux binary for this machine's architecture | `["binary:linux/native"]` |
+| `relay_verify` | `none`, `manifest`, or `sha256:<hex>` of the manifest or the one binary | `none`: nothing is checked |
+
+A source is used exclusively: one that cannot be read, that has no binary for
+this architecture or that fails its check stops the build, and no other is
+tried. The binary is copied into the build's own directory before it is
+checked, and that copy is what runs. [The relay's
+release](https://buildwarden.github.io/buildwarden/guide/configuration.html#the-relays-release)
+has the rest: URLs, proxies, and what each check covers.
+
+A relay you built yourself is a source like any other. It is the Linux
+binary, on macOS and Windows too:
+
+```toml
+[driver.container]
+relay_source = "/home/ana/relay_linux_amd64"
+```
+
+### Naming an image
+
+`[driver.container] relay_image` (old name `[runtime] relay_image`), or
+`WARDEN_IMAGE`, which replaces it, names an image to run in place of a
+release:
+
+```toml
+[driver.container]
+relay_image = "registry.example/relay:v1"
+```
+
+The image's entry point is the relay, and takes the relay's launch arguments
+(`--mode=container --claim-addr=<address>:<port> --build-if=<name>`). This
+Containerfile, beside a relay's Linux binary called `relay`, makes one:
+
+```dockerfile
+FROM scratch
+COPY --chmod=0555 relay /relay
+USER 65532:65532
+ENTRYPOINT ["/relay"]
+```
+
+An image that the runtime already has is used as it is, and one it has not is
+pulled:
+
+```text
+[warden] Using relay image: registry.example/relay:v1
+[warden] Pulling relay image: registry.example/relay:v1
+```
+
+So a tag that was moved to another image is not noticed while the runtime
+has the old one: name a version or a digest. An image that cannot be pulled
+stops the build, and nothing else is tried. An image of BuildWarden's earlier
+relay, `ghcr.io/buildwarden/relay` among them, does not take these arguments
+and is not supported.
+
+### How the relay runs
+
+The relay's container is started the same way for either image: with a
+read-only root, no capability, no-new-privileges, and
+`net.ipv4.ip_unprivileged_port_start` at 0 in its own network namespace, so
+that an ordinary user can listen on 53, 80 and 443. The driver's own image
+runs it as user 65532; a named image's user is its own. The relay asks the
+IPv4 name servers of its own container's `/etc/resolv.conf`, which the
+runtime writes, and no other.
+
+### The relay's errors
+
+`build`, `shell` and `doctor` refuse a setting that cannot be used, before
+anything is created or downloaded:
+
+| Error | The fix |
+|---|---|
+| `<where> is "dev": the driver no longer builds a relay from source` | `remove it to use the released relay, or set relay_source to a relay binary you built` |
+| `<where> is "<value>": not an image reference` | `set it to an image reference such as registry.example/relay:v1, or remove it` |
+| `<where relay_image is set> and <where the other key is set> are both set: a named relay image is not taken from a release`, for `relay_source`, `relay_shapes` or `relay_verify` | `remove one of them; to keep <key> for other drivers, set it under their own [driver.<name>] tables` |
+
+An image reference that starts with `-`, or that holds a space or a character
+that does not print, is refused, as it would reach the runtime's command line
+as an option.
+
+A relay that does not start stops the build:
+
+| Error | The fix |
+|---|---|
+| `the relay image: error pulling image <image>: <status>` | `check that <where> names an image the container runtime has or can pull` |
+| `the relay (<image or source>) cannot be run: <the runtime's error>` | `check that <where> names a relay for this machine, or an image whose entry point is one` |
+| `the relay (<image or source>) stopped as it started, exit code <n>:` and the last lines of its log | `check that <where> names a relay that takes the launch arguments` |
+| `the relay's container has no IPv4 resolver in /etc/resolv.conf` | `give the container runtime an IPv4 DNS server` |
 
 ## Concurrent builds on one runtime
 
@@ -485,11 +609,11 @@ In this repository (`EXE` is `.exe` on Windows):
 and `make warden` put a pair side by side that runs as a release would,
 unless another `warden-driver-container` is on `PATH`.
 
-No target sets a version: every build is `dev`. A `dev` driver, and a driver
-of any version with `relay_image = "dev"`, builds what it runs in the build
-from source, for Linux on the host's architecture, without cgo: the relay
-and the executor (`warden-io`) of the BuildWarden version `go.mod` pins, and
-the namespace holder from `cmd/warden-pause`. It builds them in the source
+No target sets a version: every build is `dev`. A `dev` driver builds from
+source, for Linux on the host's architecture, without cgo, the executor
+(`warden-io`) of the BuildWarden version `go.mod` pins and the namespace
+holder from `cmd/warden-pause`. The [relay](#the-relay) is a release's in
+every driver. It builds the two in the source
 tree it was built from: the first directory above its own executable whose
 `go.mod` declares `module github.com/buildwarden/buildwarden-driver-container`.
 The working directory is never looked at, so a repository being built is
@@ -497,7 +621,7 @@ never compiled. A `dev` driver outside such a tree fails before it builds
 anything, naming what it was building:
 
 ```
-[warden] ERROR: building github.com/buildwarden/buildwarden/cmd/relay from source: /usr/local/bin/warden-driver-container (version dev) is not inside a buildwarden-driver-container source tree
+[warden] ERROR: building github.com/buildwarden/buildwarden/cmd/warden-io from source: /usr/local/bin/warden-driver-container (version dev) is not inside a buildwarden-driver-container source tree
   To fix: run 'make build' in the container driver's source tree (buildwarden/buildwarden-driver-container) and use its dist/warden-driver-container
 ```
 

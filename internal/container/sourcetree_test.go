@@ -86,8 +86,8 @@ func TestSourceRootIgnoresTheWorkingDirectory(t *testing.T) {
 	t.Chdir(tree(t, map[string]string{".": thisModule}))
 	exe := filepath.Join(tree(t, nil), "warden-driver-container")
 	executableAt(t, exe)
-	err := goBuildLinux(relayPackage, filepath.Join(t.TempDir(), "relay"))
-	want := "building github.com/buildwarden/buildwarden/cmd/relay from source: " + exe +
+	err := goBuildLinux(executorPackage, filepath.Join(t.TempDir(), "warden-io"))
+	want := "building github.com/buildwarden/buildwarden/cmd/warden-io from source: " + exe +
 		" (version dev) is not inside a buildwarden-driver-container source tree"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error %v, want %s", err, want)
@@ -103,8 +103,8 @@ func TestSourceRootIgnoresTheWorkingDirectory(t *testing.T) {
 	}
 }
 
-// A development build compiles the kit's relay and executor, at the version
-// go.mod pins, and this module's holder, each for Linux without cgo, in the
+// A development build compiles the kit's executor, at the version go.mod
+// pins, and this module's holder, and no relay, each for Linux without cgo, in the
 // source tree found above the driver's executable.
 func TestDevBuildsFromTheSourceTree(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -123,9 +123,6 @@ func TestDevBuildsFromTheSourceTree(t *testing.T) {
 	t.Setenv("CGO_ENABLED", "1")
 
 	b := &build{buildID: "k3v9x2ab", workDir: t.TempDir()}
-	if err := b.buildRelayFromSource(); err != nil {
-		t.Fatal(err)
-	}
 	if err := b.buildWardenIO(); err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +144,8 @@ func TestDevBuildsFromTheSourceTree(t *testing.T) {
 		}
 		pkgs = append(pkgs, f[6])
 	}
-	want := []string{"github.com/buildwarden/buildwarden/cmd/relay",
-		"github.com/buildwarden/buildwarden/cmd/warden-io", "./cmd/warden-pause"}
+	want := []string{"github.com/buildwarden/buildwarden/cmd/warden-io",
+		"./cmd/warden-pause"}
 	if strings.Join(pkgs, " ") != strings.Join(want, " ") {
 		t.Errorf("built %q, want %q", pkgs, want)
 	}

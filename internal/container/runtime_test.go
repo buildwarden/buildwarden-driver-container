@@ -534,8 +534,10 @@ var runtimeCommands = []struct {
 			ConfigFile: r.file, Args: r.args()})
 	}},
 	{"clean", func(r *runtimeTest) error {
+		// Not the system's temporary directory, which holds the work
+		// directories of the host's real builds.
 		return r.call(drivercmd.CmdClean, &drivercmd.Request{Contract: 1,
-			ConfigFile: r.file, Args: r.args(), KeepIDs: []string{}})
+			TempDir: r.t.TempDir(), ConfigFile: r.file, Args: r.args(), KeepIDs: []string{}})
 	}},
 	{"reap", func(r *runtimeTest) error {
 		return r.call(drivercmd.CmdReap, &drivercmd.Request{Contract: 1,

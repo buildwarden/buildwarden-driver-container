@@ -28,7 +28,8 @@ func Driver() *drivercmd.Driver {
 			Capabilities: drivercmd.Capabilities{Shell: true, Keep: "none",
 				Exited: true, Containerfile: "translate",
 				GuestOS:        []string{"linux"},
-				ReservedRanges: []string{driver.ContainerBaseCIDR}},
+				ReservedRanges: []string{driver.ContainerBaseCIDR},
+				RelayShapes:    []string{relayEntry}},
 			Settings: Settings},
 		Preflight: preflight,
 		Run:       run,
@@ -45,12 +46,13 @@ type state struct {
 	Runtime string `json:"runtime"`
 }
 
-// preflight is the probe of run: it refuses a relay image that is not one,
-// and resolves the runtime (the setting, else detection), refusing one that
-// is not supported or not installed, or a detected one that does not
-// answer, or whose engine is not on this machine (the build link's engine),
-// before anything is created (Behaviour 20). A named runtime's engine is not
-// asked here; the build's first engine call is (checkEngine).
+// preflight is the probe of run: it refuses relay settings that cannot be
+// used (relaySettings), and resolves the runtime (the setting, else
+// detection), refusing one that is not supported or not installed, or a
+// detected one that does not answer, or whose engine is not on this machine
+// (the build link's engine), before anything is created (Behaviour 20). A
+// named runtime's engine is not asked here; the build's first engine call is
+// (checkEngine).
 func preflight(_ context.Context, start *driver.Start) error {
 	d, err := checkedRunner(start.Settings)
 	if err != nil {
@@ -73,19 +75,18 @@ func checkedRunner(set driver.Settings) (*runner, error) {
 	return d, nil
 }
 
-// buildRunner checks set's relay image and resolves its runtime, as a
+// buildRunner checks set's relay settings and resolves its runtime, as a
 // build does (resolveBuildRuntime).
 func buildRunner(set driver.Settings) (*runner, error) {
-	img, _ := set.String("relay-image")
-	if err := checkRelayImage(img, set.Source("relay-image")); err != nil {
+	relay, err := relaySettings(set)
+	if err != nil {
 		return nil, err
 	}
 	rt, startVM, err := resolveBuildRuntime(set)
 	if err != nil {
 		return nil, err
 	}
-	return &runner{runtime: rt, relayOrigin: set.Source("relay-image"),
-		startFinchVM: startVM}, nil
+	return &runner{runtime: rt, relay: relay, startFinchVM: startVM}, nil
 }
 
 // run is the build: the runtime resolved once more, as after a probe, and
@@ -110,10 +111,9 @@ func run(ctx context.Context, start *driver.Start, host driver.Host) ([]string, 
 	if err := checkEngine(ctx, d.runtime, start.Settings, d.startFinchVM); err != nil {
 		return nil, err
 	}
-	img, _ := start.Settings.String("relay-image")
 	req := &driver.BuildRequest{ContextDir: start.ContextDir, Image: start.Image,
 		GuestOS: start.GuestOS, BuildScript: start.BuildScript,
-		BaseImage: start.BaseImage, TempDir: start.TempDir, RelayImage: img}
+		BaseImage: start.BaseImage, TempDir: start.TempDir}
 	return d.Run(ctx, req, start, host)
 }
 
@@ -207,8 +207,8 @@ func stateRuntime(stateFile string, set driver.Settings) (string, error) {
 		stateFile, st.Runtime, runtimeNames("and"))
 }
 
-// reap removes what build req.BuildID left: its containers, network, dev
-// relay image and work directories. A runtime that does not answer is an
+// reap removes what build req.BuildID left: its containers, network and work
+// directories. A runtime that does not answer is an
 // error, never nothing to remove (DRV-24); finch's VM is not started.
 func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 	rt, err := stateRuntime(req.StateFile, req.Settings)
@@ -229,8 +229,8 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 	return removed + n, err
 }
 
-// doctor checks what a build checks before it creates anything: the relay
-// image's shape and the runtime, which it names (DRV-25). It resolves the
+// doctor checks what a build checks before it creates anything: the relay's
+// settings, with nothing downloaded, and the runtime, which it names (DRV-25). It resolves the
 // runtime as the build does, so the two choose the same one, and is the
 // health check of it (doctorRuntime): a named runtime must answer its
 // check within doctorTimeout, and one that does not blocks it with the
@@ -241,8 +241,7 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 // part has its line (doctorLinkLines). warden prints ok after it when
 // nothing blocks.
 func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
-	img, _ := req.Settings.String("relay-image")
-	if err := checkRelayImage(img, req.Settings.Source("relay-image")); err != nil {
+	if _, err := relaySettings(req.Settings); err != nil {
 		return false, err
 	}
 	rt, note, err := doctorRuntime(req.Settings)
@@ -262,9 +261,9 @@ func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
 	return false, nil
 }
 
-// clean removes the containers, networks and dev relay images of every build
-// that is neither in keep_ids nor waited on by a live driver's waiter
-// (DRV-27). It detects as resolveRuntime does, and never starts finch's VM.
+// clean removes the containers and networks of every build that is neither
+// in keep_ids nor waited on by a live driver's waiter (DRV-27). It detects as
+// resolveRuntime does, and never starts finch's VM.
 func clean(_ context.Context, req *drivercmd.CleanRequest) (int, error) {
 	rt, err := resolveRuntime(req.Settings)
 	if err != nil {

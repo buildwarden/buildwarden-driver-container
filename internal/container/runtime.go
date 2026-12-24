@@ -632,11 +632,18 @@ func runtimeStartHint(name string) string {
 // controls, and the format characters (a right-to-left override, a
 // zero-width space, a byte order mark) that reorder or hide the text around
 // them where the value is printed; a byte that is not valid UTF-8 too.
-// Empty and "dev" are the release's image and a development build; nothing
-// more of a reference is checked here, which the runtime's own error does.
+// Empty is no image named. "dev" once built the relay from source, which the
+// driver no longer does, and gets its own words. Nothing more of a reference
+// is checked here, which the runtime's own error does.
 func checkRelayImage(img, source string) error {
-	if img == "" || img == "dev" {
+	switch img {
+	case "":
 		return nil
+	case "dev":
+		return driver.Fixable("remove it to use the released relay, or set relay_source "+
+			"to a relay binary you built",
+			"%s is \"dev\": the driver no longer builds a relay from source",
+			keyInFile(source))
 	}
 	bad := strings.HasPrefix(img, "-") || strings.IndexFunc(img, func(r rune) bool {
 		return r == ' ' || r == utf8.RuneError || !unicode.IsPrint(r)
@@ -645,6 +652,6 @@ func checkRelayImage(img, source string) error {
 		return nil
 	}
 	return driver.Fixable("set it to an image reference such as "+
-		"ghcr.io/buildwarden/relay:v0.2.0 or to \"dev\", or remove it",
+		"registry.example/relay:v1, or remove it",
 		"%s is %q: not an image reference", keyInFile(source), img)
 }

@@ -9,11 +9,10 @@ import (
 	"github.com/buildwarden/buildwarden/driver"
 )
 
-// The packages a development build cross-compiles (goBuildLinux): the relay
-// and the executor are the kit's, at the version go.mod pins, and the
-// holder's program is this module's.
+// The packages a development build cross-compiles (goBuildLinux): the
+// executor is the kit's, at the version go.mod pins, and the holder's program
+// is this module's.
 const (
-	relayPackage    = "github.com/buildwarden/buildwarden/cmd/relay"
 	executorPackage = "github.com/buildwarden/buildwarden/cmd/warden-io"
 	holderPackage   = "./cmd/warden-pause"
 )

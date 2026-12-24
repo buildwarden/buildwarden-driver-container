@@ -95,6 +95,12 @@ func buildSupportImage(tag, dir string, containerfile []byte, buildArg string) e
 	if imageExists(tag) {
 		return nil
 	}
+	return buildImage(tag, dir, containerfile, buildArg)
+}
+
+// buildImage builds the image tag from containerfile, with dir as its
+// context.
+func buildImage(tag, dir string, containerfile []byte, buildArg string) error {
 	file := filepath.Join(dir, "Containerfile")
 	if err := os.WriteFile(file, containerfile, 0o644); err != nil {
 		return err

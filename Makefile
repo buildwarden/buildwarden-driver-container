@@ -1,6 +1,6 @@
 # The container driver's build. No target sets a version: every build is dev,
-# so a dev driver builds its relay, executor and holder from this tree, the
-# kit's at the version go.mod pins (docs/guide.md, "Building from source").
+# so a dev driver builds its executor and holder from this tree, the executor
+# the kit's at the version go.mod pins (docs/guide.md, "Building from source").
 
 GOLANGCI_LINT ?= golangci-lint
 # EXE is ".exe" when the target OS is Windows, where warden finds a driver only

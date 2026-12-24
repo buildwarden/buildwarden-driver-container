@@ -79,10 +79,22 @@ the engine (probe of run, run, doctor; not clean, reap, attach):
     doctor prints, after the runtime's line, "build link: engine: sound
     (<endpoint>)" and, for each part below, "build link: <part>: made by
     each build and checked before it starts"
-resolve the relay image (the kit's driver/relaysource) and verify it
-    relay_image unset in a dev build, or "dev" in any build: build it from
-    source (below); a relay image named: pull it as given, no fallback;
-    else the release's tag
+the relay's settings (probe of run, run, doctor), nothing downloaded:
+    relay_image set (WARDEN_IMAGE and [runtime] relay_image included):
+        "dev", or not an image reference -> refused
+        relay_source, relay_shapes or relay_verify set too -> refused,
+            naming both places
+    else relay_shapes and relay_verify are checked by the kit
+resolve the relay's image, and try no other:
+    relay_image set -> the engine has it: use it; else pull it
+    else relaysource.Get (the kit's) of relay_source (unset: the release
+        the driver pins), relay_shapes (its one entry and default
+        binary:linux/native: Linux, the host's architecture) and
+        relay_verify (unset: no check): the binary, in the work directory
+        tag := warden-relay-image:<hash of images/relay.Containerfile and
+            the binary>
+        the engine has tag, or build it: FROM scratch, the binary as
+            /relay, user 65532; kept after the build
 allocate the per-build network (host lock "network", one HOME's builds):
     for each /29 of 100.64.87.0/24, once: network create --driver bridge
     --subnet <it> [--ipv6=false; not finch] warden-<id> (refused -> next
@@ -94,7 +106,12 @@ allocate the per-build network (host lock "network", one HOME's builds):
     is read again, whole, after the pause, up to 5 readings, each retry
     reported; the fifth failed -> remove ours, fail; none left -> fail,
     fix: warden clean
-start the relay container on that network
+start the relay container on that network, the same way for both images:
+    --read-only --cap-drop ALL --security-opt no-new-privileges
+    --sysctl net.ipv4.ip_unprivileged_port_start=0   # it binds 53, 80, 443
+    <image> --mode=container --claim-addr=0.0.0.0:8301 --build-if=eth0
+    not started -> its container removed; an entry point that cannot be run
+        -> fixable, naming the setting
 
 isolate the relay:
     run --rm --privileged warden-netns       # in the relay's namespace:
@@ -105,7 +122,13 @@ isolate the relay:
                                              # 169.254/16, 224.0.0/24,
                                              # 100.100.100.200, 100.64.87.0/24;
                                              # the rest ACCEPT; dumps the
-                                             # namespace before and after them
+                                             # namespace before and after them,
+                                             # and prints each nameserver it
+                                             # opened
+    the relay's container has stopped, before or after it -> fixable "the
+        relay (<image or source>) stopped as it started, exit code <n>",
+        with the last lines of its log
+    no nameserver opened (IPv4 ones only are) -> fixable
     relay reference := the dump after, less each line of the dump before
         but the frame (tables, chains, policies) and docker's resolver (nat
         rules to or from 127.0.0.11)
@@ -144,7 +167,8 @@ fixable "build link: <part>: <what>"; teardown; the build never starts):
     relay namespace: the sidecar's dump of it equals the relay reference
     all of it comes before relay-started, so a refusal is DRV-54's first row
 
-report relay-started; the claim
+report relay-started, with claim_values.upstream_dns := the nameservers
+    the sidecar opened: the relay reads no resolver configuration; the claim
 
 start:
     start build                              # warden-io initialize runs as PID 1
@@ -166,7 +190,7 @@ images, which it publishes, and runs them by digest; with none set, the
 driver builds them from its embedded Containerfiles and tags them by content
 hash.
 
-A build from source, the relay of a dev build and its executor and holder:
+A build from source, a dev build's executor and holder:
 
 ```
 root := first directory above the driver's executable whose go.mod
@@ -176,12 +200,12 @@ none -> fixable error naming the package, "<executable> (version dev) is
         not inside a buildwarden-driver-container source tree"; nothing is
         created
 in root, GOOS=linux CGO_ENABLED=0, for the host's architecture:
-    go build github.com/buildwarden/buildwarden/cmd/relay      -> image warden-relay:<build id>
     go build github.com/buildwarden/buildwarden/cmd/warden-io  -> the staged executor
     go build ./cmd/warden-pause                                -> image warden-holder:<content hash>
 ```
 
-The relay and the executor are the kit's, at the version `go.mod` pins. A
+The executor is the kit's, at the version `go.mod` pins. No build compiles a
+relay. A
 stamped driver takes `warden-io` from beside its own executable when it is
 there, else builds it the same way.
 

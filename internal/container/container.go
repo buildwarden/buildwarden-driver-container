@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,24 +37,18 @@ import (
 	"github.com/lesiw/ctrctl"
 
 	"github.com/buildwarden/buildwarden/driver"
-	"github.com/buildwarden/buildwarden/driver/relaysource"
 	"github.com/buildwarden/buildwarden/relaycfg"
 )
 
-const (
-	relayImageRepo = "ghcr.io/buildwarden/relay"
-)
-
 // Version is the driver binary's version, stamped at build time; "dev" for
-// a build from the source tree, which builds its relay and executor from it.
+// a build from the source tree, which builds its executor from it.
 var Version = "dev"
 
 // runner runs builds inside containers on one runtime, with network
 // isolation enforced by iptables.
 type runner struct {
 	runtime string // "finch", "podman" or "docker", supportedRuntime's own
-	// relayOrigin is where the relay-image setting came from, for messages.
-	relayOrigin string
+	relay   relayChoice
 	// startFinchVM is a detected finch whose VM is stopped, for run's first
 	// engine call to start (resolveBuildRuntime).
 	startFinchVM bool
@@ -67,7 +62,6 @@ type build struct {
 	holderContainer string
 	relayContainer  string
 	relayImage      string
-	relayBuiltLocal bool
 	holderImage     string
 	netnsImage      string
 	baseImage       string
@@ -80,6 +74,9 @@ type build struct {
 	// relayWant is what the relay's namespace must hold (relayReference),
 	// which the per-build check compares with.
 	relayWant namespaceDump
+	// relayDNS are the resolvers the relay's firewall lets it ask, which
+	// its claim gives it.
+	relayDNS []netip.Addr
 	// strays are containers a fault added (buildlinkfault), removed at
 	// teardown.
 	strays []string
@@ -105,7 +102,7 @@ func (d *runner) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	b := &build{d: d, req: req, buildID: start.BuildID, outputDir: start.DiagnosticsDir}
 	defer b.teardown()
 
-	env, err := b.setup()
+	env, err := b.setup(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -123,9 +120,10 @@ func (d *runner) Run(ctx context.Context, req *driver.BuildRequest, start *drive
 	}
 	// The runtime assigns the relay's address, so the claim names no link.
 	if err := host.ClaimRelay(ctx, driver.RelayStarted{
-		Claim:       driver.ClaimEndpoint{Network: driver.ClaimTCP, Address: claimAddr},
-		ClaimValues: driver.ClaimValues{Environment: env},
-		GuestOS:     "linux",
+		Claim: driver.ClaimEndpoint{Network: driver.ClaimTCP, Address: claimAddr},
+		ClaimValues: driver.ClaimValues{Environment: env,
+			UpstreamDNS: driver.UpstreamDNS(b.relayDNS)},
+		GuestOS: "linux",
 	}); err != nil {
 		return nil, err
 	}
@@ -236,15 +234,20 @@ func (b *build) waitArgs() []string {
 // consoleTail returns the last lines of the build container's console, which
 // holds warden-io's own messages when it fails before the relay is reachable.
 func (b *build) consoleTail() string {
-	lines := strings.Split(strings.TrimRight(b.containerLogs(), "\n"), "\n")
+	return lastLines(containerLogs(b.buildContainer))
+}
+
+// lastLines are the last lines of a container's log, enough for its error.
+func lastLines(log string) string {
+	lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
 	if len(lines) > 20 {
 		lines = lines[len(lines)-20:]
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (b *build) containerLogs() string {
-	args := append(ctrctl.Cli, "logs", b.buildContainer)
+func containerLogs(name string) string {
+	args := append(ctrctl.Cli, "logs", name)
 	out, _ := exec.Command(args[0], args[1:]...).CombinedOutput()
 	return string(out)
 }
@@ -356,7 +359,7 @@ func containerfileName(path string) string {
 // work directory, the executor, the relay and support images, the base image
 // and its environment record, and the build's network. It returns the
 // environment record, nil when it could not be read.
-func (b *build) setup() (*relaycfg.Environment, error) {
+func (b *build) setup(ctx context.Context) (*relaycfg.Environment, error) {
 	logInfo(b.req,
 		fmt.Sprintf("Build ID: %s", b.buildID))
 
@@ -377,7 +380,7 @@ func (b *build) setup() (*relaycfg.Environment, error) {
 	if err := b.buildWardenIO(); err != nil {
 		return nil, err
 	}
-	if err := b.resolveRelayImage(); err != nil {
+	if err := b.resolveRelayImage(ctx); err != nil {
 		return nil, err
 	}
 	if err := b.resolveSupportImages(); err != nil {
@@ -484,12 +487,21 @@ func (b *build) isolate() error {
 
 // isolateRelay bounds the relay container's egress (relayNamespaceScript)
 // from the privileged sidecar in its namespace, before relay-started, and
-// keeps what the namespace must then hold for the per-build check.
+// keeps the resolvers it opened for the claim and what the namespace must
+// then hold for the per-build check. A relay that has stopped is reported as
+// such: looked for before the sidecar joins its namespace, and after, since
+// it can stop in between.
 func (b *build) isolateRelay() error {
 	if err := faultBeforeRelayIsolation(b); err != nil {
 		return err
 	}
+	if err := b.relayStopped(); err != nil {
+		return err
+	}
 	out, err := b.sidecar("container:"+b.relayContainer, relayNamespaceScript())
+	if stopped := b.relayStopped(); stopped != nil {
+		return stopped
+	}
 	if err != nil {
 		return fmt.Errorf("relay isolation failed: %w", err)
 	}
@@ -497,6 +509,10 @@ func (b *build) isolateRelay() error {
 	if !ok {
 		return fmt.Errorf("relay isolation failed: the sidecar printed no %q line: %s",
 			relayApplied, firstLine([]byte(out)))
+	}
+	b.relayDNS, after, err = cutResolvers(after)
+	if err != nil {
+		return err
 	}
 	b.relayWant = relayReference(before, after)
 	return nil
@@ -635,16 +651,7 @@ func (b *build) startRelayContainer(claimToken string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("finding a free loopback port: %w", err)
 		}
-		publish := fmt.Sprintf("127.0.0.1:%d:%d", hostPort, relaycfg.DefaultPort)
-		args := append(ctrctl.Cli, "container", "run",
-			"--detach",
-			"--name", name,
-			"--network", "warden-"+b.buildID,
-			"--ip", b.subnet.RelayIP,
-			"--publish", publish,
-			"--env", relaycfg.TokenEnv+"="+claimToken,
-			b.relayImage,
-		)
+		args := append(slices.Clone(ctrctl.Cli), b.relayRunArgs(hostPort, claimToken)...)
 		var stderr strings.Builder
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Stderr = &stderr
@@ -653,15 +660,16 @@ func (b *build) startRelayContainer(claimToken string) (string, error) {
 			b.relayContainer = strings.TrimSpace(string(out))
 			return net.JoinHostPort("127.0.0.1", strconv.Itoa(hostPort)), nil
 		}
-		lastErr = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		lastErr = b.relayNotStarted(err, strings.TrimSpace(stderr.String()))
+		// docker/podman leave a Created container behind on a failed
+		// publish, or an image with nothing to run; clear the name before
+		// retrying with another port, or failing.
+		_, _ = ctrctl.ContainerRm(&ctrctl.ContainerRmOpts{Force: true}, name)
 		if !isPortConflict(stderr.String()) {
 			break
 		}
-		// docker/podman leave a Created container behind on a failed
-		// publish; clear the name before retrying with another port.
-		_, _ = ctrctl.ContainerRm(&ctrctl.ContainerRmOpts{Force: true}, name)
 	}
-	return "", fmt.Errorf("error starting relay container: %w", lastErr)
+	return "", lastErr
 }
 
 // isPortConflict reports whether a runtime's start error means the chosen
@@ -681,74 +689,6 @@ func isPortConflict(stderr string) bool {
 	return false
 }
 
-// relaySource is the build's relay (driver/relaysource): the image the
-// relay-image setting names, pulled as given; a build from the source tree
-// for "dev", and by default in a dev build; else the release's tag.
-func (b *build) relaySource() relaysource.RelaySource {
-	img := b.req.RelayImage
-	switch {
-	case img == "dev" || (img == "" && Version == "dev"):
-		return sourceRelay{b}
-	case img != "":
-		return relaysource.Image(goRelayOCI, img, b.d.relayOrigin)
-	}
-	return releaseRelay{}
-}
-
-// resolveRelayImage resolves the relay source, verifies the relay, and pulls
-// or builds its image.
-func (b *build) resolveRelayImage() error {
-	r, err := b.relaySource().Relay(context.Background())
-	if err != nil {
-		return err
-	}
-	if err := r.Verify(); err != nil {
-		return err
-	}
-	b.relayImage = r.Image
-	if r.Version == "dev" {
-		b.relayBuiltLocal = true
-		return nil
-	}
-	if r.Origin == releaseOrigin {
-		logInfo(b.req, fmt.Sprintf("Pulling relay image: %s", r.Image))
-	} else {
-		logInfo(b.req, fmt.Sprintf("Using relay image: %s", r.Image))
-	}
-	return b.pullImage(r.Image)
-}
-
-// releaseOrigin is the origin of the release's relay image.
-const releaseOrigin = "release"
-
-// goRelayOCI names the Go relay's image as this driver runs it in container
-// mode. It is a provisional name of this driver's own, not a shape of seam 8
-// (relay-release-forms), and deliberately not of a shape's form <name>/v<N>:
-// the Go relay is a known divergence of seam 8, which this driver's M6 item
-// replaces with its binary entry or a shape.
-const goRelayOCI relaysource.Shape = "go-relay-oci"
-
-// releaseRelay is the release's relay image, by its moving tag.
-type releaseRelay struct{}
-
-func (releaseRelay) Relay(context.Context) (*relaysource.Relay, error) {
-	return &relaysource.Relay{Shape: goRelayOCI, Version: Version,
-		Origin: releaseOrigin, Image: relayImageRepo + ":latest"}, nil
-}
-
-// sourceRelay is a relay image built from the source tree for one build,
-// warden-relay:<build id>, removed at its teardown.
-type sourceRelay struct{ b *build }
-
-func (s sourceRelay) Relay(context.Context) (*relaysource.Relay, error) {
-	logInfo(s.b.req, "Building relay from source...")
-	if err := s.b.buildRelayFromSource(); err != nil {
-		return nil, err
-	}
-	return &relaysource.Relay{Shape: goRelayOCI, Version: "dev",
-		Origin: "source tree", Image: s.b.relayImage}, nil
-}
-
 func (b *build) pullImage(image string) error {
 	args := append(ctrctl.Cli, "pull", image)
 	cmd := exec.Command(args[0], args[1:]...)
@@ -757,50 +697,6 @@ func (b *build) pullImage(image string) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf(
 			"error pulling image %s: %w", image, err)
-	}
-	return nil
-}
-
-func (b *build) buildRelayFromSource() error {
-	// The image build context lives in the work dir, so it must be a path
-	// the runtime's VM can see (finch, Docker Desktop and podman machine
-	// all share the macOS temp dir; see --tmpdir otherwise).
-	tmpBase := filepath.Join(b.workDir, "relay-image")
-	if err := os.MkdirAll(tmpBase, 0o755); err != nil {
-		return fmt.Errorf(
-			"error creating relay image dir: %w", err)
-	}
-	if err := goBuildLinux(relayPackage, filepath.Join(tmpBase, "relay")); err != nil {
-		return err
-	}
-
-	// chmod in the image: a context on a Windows host carries no exec bit.
-	dockerfile := `FROM alpine:latest
-RUN apk add --no-cache ca-certificates
-COPY relay /usr/local/bin/relay
-RUN chmod 0755 /usr/local/bin/relay
-EXPOSE 53/udp 80 443 8301
-ENTRYPOINT ["relay"]
-`
-	if err := os.WriteFile(
-		filepath.Join(tmpBase, "Containerfile"),
-		[]byte(dockerfile), 0644); err != nil {
-		return fmt.Errorf(
-			"error writing relay Containerfile: %w", err)
-	}
-
-	b.relayImage = "warden-relay:" + b.buildID
-	_, err := ctrctl.ImageBuild(
-		&ctrctl.ImageBuildOpts{
-			Tag:  b.relayImage,
-			File: filepath.Join(tmpBase, "Containerfile"),
-		},
-		tmpBase,
-		"",
-	)
-	if err != nil {
-		return fmt.Errorf(
-			"error building relay image: %w", err)
 	}
 	return nil
 }
@@ -855,9 +751,6 @@ func (b *build) teardown() {
 				"container cleanup: %s", err))
 		}
 	}
-	if b.relayBuiltLocal && b.relayImage != "" {
-		_, _ = ctrctl.ImageRm(nil, b.relayImage)
-	}
 	if b.isolatedNetwork != "" {
 		_, err := ctrctl.NetworkRm(
 			nil, b.isolatedNetwork)
@@ -878,7 +771,7 @@ func (b *build) collectLogs() {
 		os.WriteFile(filepath.Join(b.outputDir, "relay.log"), out, 0644) //nolint:errcheck
 	}
 	if b.buildContainer != "" {
-		if out := b.containerLogs(); out != "" {
+		if out := containerLogs(b.buildContainer); out != "" {
 			os.WriteFile( //nolint:errcheck
 				filepath.Join(b.outputDir, "console.log"), []byte(out), 0644)
 		}
