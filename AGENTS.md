@@ -90,8 +90,10 @@ unless it says otherwise:
 1. nothing set, over HTTP and HTTPS and with an artifact, twice: the first
    downloads the relay and builds its image, the second prints neither line;
    `warden inspect` finds every signature valid, and `relay.log` names the
-   pinned version. A machine that has built before starts with `warden clean
-   --cache` and without the `warden-relay-image` image;
+   pinned version. A machine that has built before starts without the
+   `relay` directory in warden's cache directory and without the
+   `warden-relay-image` image, and removes only those: `warden clean --cache`
+   would also delete the VM drivers' prepared images;
 2. `relay_source` naming a relay binary on the machine, then a directory that
    holds a release, with `relay_verify = "manifest"`;
 3. `relay_image` naming an image built on the machine with the guide's
@@ -100,7 +102,8 @@ unless it says otherwise:
    with `the relay (alpine:3.20) cannot be run` and a fix that names
    `relay_image`. The evidence has the exit code of the runtime's own `run`
    for it: the driver takes 126 and 127 for this failure, as docker and
-   podman give, and finch's is not known yet;
+   podman give, and finch's 1 with the OCI runtime's words for a failed
+   exec, as finch gives no other code;
 4. `relay_image` with `relay_source`, refused before anything is created, and
    `relay_image = "dev"`, refused the same way.
 

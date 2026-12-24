@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -221,6 +222,47 @@ func TestRelayNotStarted(t *testing.T) {
 	if calls := callsOf(log); strings.Count(calls, "container run") != 1 ||
 		!strings.Contains(calls, "container rm --force warden-relay-k3v9x2ab") {
 		t.Errorf("the runtime was asked:\n%s", calls)
+	}
+}
+
+// finch exits 1 for an image with no entry point, and the OCI runtime's words
+// say what docker's and podman's 126 and 127 do: the stderr below is finch
+// v1.19.0's own, for alpine:3.20 named as the relay. Another failure that
+// exits 1, here an OCI runtime failure of a mount, which has no exec, is
+// still the runtime's own error, not one for the relay's setting.
+func TestRelayNotStartedExitOne(t *testing.T) {
+	const finch = `time="2026-12-24T11:59:56-08:00" level=fatal msg="failed to create shim task: ` +
+		`OCI runtime create failed: runc create failed: unable to start container process: ` +
+		`error during container init: exec: \"--mode=container\": executable file not found in $PATH"`
+	const mount = `time="2026-12-24T11:59:56-08:00" level=fatal msg="failed to create shim task: ` +
+		`OCI runtime create failed: runc create failed: unable to start container process: ` +
+		`error during container init: error mounting \"proc\" to rootfs at \"/proc\": permission denied"`
+	for _, tc := range []struct {
+		name, stderr string
+		fixable      bool
+	}{{"exec", finch, true}, {"mount", mount, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			f := filepath.Join(dir, "stderr")
+			if err := os.WriteFile(f, []byte(tc.stderr+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fakeCLI(t, `"container run") cat '`+f+`' >&2; exit 1 ;;`)
+			b := &build{d: &runner{relay: relayChoice{image: "alpine:3.20", imageWhere: "WARDEN_IMAGE"}},
+				buildID: "k3v9x2ab", relayImage: "alpine:3.20"}
+			_, err := b.startRelayContainer("t")
+			if tc.fixable {
+				wantFixable(t, err, "the relay (alpine:3.20) cannot be run: "+tc.stderr,
+					"check that WARDEN_IMAGE names a relay for this machine, or an image whose "+
+						"entry point is one")
+				return
+			}
+			var fe *driver.FixableError
+			if errors.As(err, &fe) || err == nil ||
+				!strings.HasPrefix(err.Error(), "error starting relay container: exit status 1: ") {
+				t.Errorf("got %v, want the runtime's own error", err)
+			}
+		})
 	}
 }
 

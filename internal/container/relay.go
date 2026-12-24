@@ -215,17 +215,32 @@ func (b *build) relayRunArgs(hostPort int, claimToken string) []string {
 }
 
 // relayNotStarted is the error of a relay container the runtime did not
-// start. Exit codes 126 and 127 are docker's and podman's for an image whose
-// entry point cannot be run or that has none, which is for whoever named the
-// relay to mend; any other failure is the runtime's own.
+// start. An image whose entry point cannot be run or that has none is for
+// whoever named the relay to mend: docker and podman say so by exit codes 126
+// and 127, while finch exits 1, as for any failure of its run, so for finch it
+// is told by the OCI runtime's words for an exec that failed (isExecFailure).
+// Any other failure is the runtime's own.
 func (b *build) relayNotStarted(err error, stderr string) error {
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && (ee.ExitCode() == 126 || ee.ExitCode() == 127) {
+	if errors.As(err, &ee) && (ee.ExitCode() == 126 || ee.ExitCode() == 127 ||
+		isExecFailure(stderr)) {
 		return driver.Fixable("check that "+b.d.relay.where()+" names a relay for "+
 			"this machine, or an image whose entry point is one",
 			"the relay (%s) cannot be run: %s", b.d.relay.named(), stderr)
 	}
 	return fmt.Errorf("error starting relay container: %w: %s", err, stderr)
+}
+
+// isExecFailure reports whether a runtime's start error is the OCI runtime's
+// failure to exec the container's process, as finch (nerdctl and runc) gives
+// it: `failed to create shim task: OCI runtime create failed: ... exec:
+// \"--mode=container\": executable file not found in $PATH`, its quotes
+// escaped as finch logs them in its msg field. Both parts are needed: an OCI
+// runtime failure of a network or a mount has no `exec: "`, and stays the
+// runtime's own.
+func isExecFailure(stderr string) bool {
+	return strings.Contains(stderr, "OCI runtime create failed") &&
+		(strings.Contains(stderr, `exec: "`) || strings.Contains(stderr, `exec: \"`))
 }
 
 // relayStopped is the error of a relay whose container is no longer running,
