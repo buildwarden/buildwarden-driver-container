@@ -78,7 +78,7 @@ func (b *build) buildHolderImage() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tag := "warden-holder:" + contentHash(holderContainerfile, data)
+	tag := "warden-holder:" + contentHash(holderContainerfile, data)[:16]
 	return tag, buildSupportImage(tag, dir, holderContainerfile, "TARGETARCH="+runtime.GOARCH)
 }
 
@@ -87,7 +87,7 @@ func (b *build) buildNetnsImage() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	tag := "warden-netns:" + contentHash(netnsContainerfile)
+	tag := "warden-netns:" + contentHash(netnsContainerfile)[:16]
 	return tag, buildSupportImage(tag, dir, netnsContainerfile, "")
 }
 
@@ -110,12 +110,16 @@ func buildImage(tag, dir string, containerfile []byte, buildArg string) error {
 	return err
 }
 
+// contentHash is the whole SHA-256 of parts, in hex, which an image tag has
+// room for (64 of its 128 characters). A tag may keep less of it only when
+// the parts are the driver's own: for content from elsewhere, two that share
+// a short prefix can be made on purpose, and one would run as the other.
 func contentHash(parts ...[]byte) string {
 	h := sha256.New()
 	for _, p := range parts {
 		h.Write(p)
 	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // goBuildLinux cross-compiles a package for Linux on the host's architecture

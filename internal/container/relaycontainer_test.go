@@ -3,7 +3,9 @@ package container
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -57,7 +59,9 @@ func callsOf(log string) string {
 // a context that holds the binary, under the name the Containerfile copies,
 // and the Containerfile alone; not built again while the engine has it; and
 // named otherwise for another binary, so that none is run in its place
-// (DRV-77).
+// (DRV-77). The name has every digit of the SHA-256: two binaries that share
+// a shorter prefix can be made on purpose, and the engine would then run the
+// one it kept, unchecked, for the one relay_verify passed.
 func TestWrappedRelayImage(t *testing.T) {
 	// The fake lists the build's context and remembers the tag it built.
 	_, log := fakeCLI(t, `"image inspect") test -e "$(dirname "$0")/$3" || exit 1 ;;
@@ -70,7 +74,12 @@ func TestWrappedRelayImage(t *testing.T) {
 		if err := b.resolveRelayImage(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(b.relayImage, "warden-relay-image:") ||
+		bin, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(append(bytes.Clone(relayContainerfile), bin...))
+		if b.relayImage != "warden-relay-image:"+hex.EncodeToString(sum[:]) ||
 			out.String() != "[warden] Building relay image: "+b.relayImage+"\n" {
 			t.Errorf("image %q, said %q", b.relayImage, out)
 		}

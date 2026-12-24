@@ -153,7 +153,9 @@ func (b *build) namedRelayImage() error {
 // build's work directory, checked there as relay_verify asks, and makes an
 // image of it, named by its content and kept, as the holder's is: a second
 // build with the same relay makes nothing, and another binary, whatever
-// source it came from, is another image (DRV-77).
+// source it came from, is another image (DRV-77). The name has the whole
+// hash, as the binary may be anyone's: an image kept from a build that
+// checked nothing must not answer for a binary that relay_verify passed.
 func (b *build) wrappedRelayImage(ctx context.Context) error {
 	dir := filepath.Join(b.workDir, "relay-image")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -132,7 +132,7 @@ and makes a small image of it, which holds the binary and nothing else:
 
 ```text
 [warden] Downloading relay 0.1.0-dev.2 from https://github.com/buildwarden/buildwarden-relay/releases/download/v0.1.0-dev.2/
-[warden] Building relay image: warden-relay-image:2ee0093c491dbf5c
+[warden] Building relay image: warden-relay-image:2ee0093c491dbf5cd2a3555aa2d664dd2a84fbd130fcc64630e3fb707cde5daf
 ```
 
 Later builds use both again and print neither line; each still reads the

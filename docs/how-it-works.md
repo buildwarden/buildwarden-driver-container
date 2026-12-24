@@ -91,8 +91,8 @@ resolve the relay's image, and try no other:
         the driver pins), relay_shapes (its one entry and default
         binary:linux/native: Linux, the host's architecture) and
         relay_verify (unset: no check): the binary, in the work directory
-        tag := warden-relay-image:<hash of images/relay.Containerfile and
-            the binary>
+        tag := warden-relay-image:<the whole SHA-256 of
+            images/relay.Containerfile and the binary>
         the engine has tag, or build it: FROM scratch, the binary as
             /relay, user 65532; kept after the build
 allocate the per-build network (host lock "network", one HOME's builds):

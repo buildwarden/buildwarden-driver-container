@@ -96,7 +96,11 @@ unless it says otherwise:
    holds a release, with `relay_verify = "manifest"`;
 3. `relay_image` naming an image built on the machine with the guide's
    Containerfile, then a reference that does not exist, which fails and tries
-   nothing else;
+   nothing else, then `alpine:3.20`, an image with no entry point, which fails
+   with `the relay (alpine:3.20) cannot be run` and a fix that names
+   `relay_image`. The evidence has the exit code of the runtime's own `run`
+   for it: the driver takes 126 and 127 for this failure, as docker and
+   podman give, and finch's is not known yet;
 4. `relay_image` with `relay_source`, refused before anything is created, and
    `relay_image = "dev"`, refused the same way.
 
