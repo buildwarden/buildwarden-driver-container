@@ -55,7 +55,8 @@ A native session works in the item's worktree, at the pushed head, with no
 other `warden-driver-container` on `PATH`. It first runs `make build` and
 `make warden` there, and `make build` in a `buildwarden/buildwarden` worktree
 at the kit pin (`go list -m github.com/buildwarden/buildwarden` names it), for
-the cases that compare with the frozen copy; `macos-any` needs neither. The cases are the item's
+the cases that compare with the frozen copy. `macos-any` needs none of this
+set-up: its two commands are its whole run. The cases are the item's
 design's "Tests"; every command, exit code and line of evidence is recorded.
 
 - **`macos-finch`**: finch with its VM running (the profile's check). The
