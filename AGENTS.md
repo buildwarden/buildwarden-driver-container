@@ -55,7 +55,7 @@ A native session works in the item's worktree, at the pushed head, with no
 other `warden-driver-container` on `PATH`. It first runs `make build` and
 `make warden` there, and `make build` in a `buildwarden/buildwarden` worktree
 at the kit pin (`go list -m github.com/buildwarden/buildwarden` names it), for
-the cases that compare with the frozen copy. The cases are the item's
+the cases that compare with the frozen copy; `macos-any` needs neither. The cases are the item's
 design's "Tests"; every command, exit code and line of evidence is recorded.
 
 - **`macos-finch`**: finch with its VM running (the profile's check). The
@@ -69,6 +69,8 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   `start_finch_vm` true and false; and `make driver-conformance
   DRIVER_CONFORMANCE_FLAGS="--driver-arg=--runtime=finch --base-image
   alpine:3.20 --skip shell"`.
+- **`macos-any`**: what CI does not run, as it has no macOS job: `make build`
+  and `make test`, each exiting 0. It needs no container runtime.
 - **`container-any`**: the machine's own runtime, docker or podman (`.exe`
   names on Windows): `driver list` and `doctor`, a default build, the
   interruptions (on Windows, Ctrl-C and the driver or warden killed), and
@@ -77,7 +79,7 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   rootless: the `container-any` cases with each configuration it has, each
   run naming its configuration in the evidence.
 
-On either host, a case run again with buildwarden's warden and driver at the
+On each host but `macos-any`, a case run again with buildwarden's warden and driver at the
 pin gives the same outcome and messages, apart from paths, build IDs,
 digests and the bug address. A case that cannot run (no runtime, a stopped
 VM the case does not start) gives the step back with the reason; the session
