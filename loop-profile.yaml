@@ -15,6 +15,9 @@ native:
   check:
     macos-finch:
       - [sh, -c, "finch vm status | grep -qx Running"]
+  # Hosts every change owes a run of when it can reach them: CI has no macOS
+  # job (AGENTS.md, macos-any).
+  required: [macos-any]
   # Per host, the paths no host builds or runs: a change confined to them
   # does not send the host again.
   unaffected:
