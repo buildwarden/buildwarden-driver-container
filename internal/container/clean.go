@@ -32,13 +32,12 @@ func listNames(args ...string) ([]string, error) {
 }
 
 // The runtime's listings of what a build creates: its containers
-// (warden-build-, warden-relay- and warden-holder-<id>), its network
-// (warden-<id>), and a dev build's relay image (warden-relay:<id>).
+// (warden-build-, warden-relay- and warden-holder-<id>) and its network
+// (warden-<id>). The images it makes are kept, named by their content.
 var (
 	listContainers = []string{"container", "ls", "-a", "--filter", "name=warden-",
 		"--format", "{{.Names}}"}
 	listNetworks = []string{"network", "ls", "--format", "{{.Name}}"}
-	listImages   = []string{"image", "ls", "--format", "{{.Repository}}:{{.Tag}}"}
 )
 
 // buildIDOf is the build ID a container or network name of the driver's
@@ -51,11 +50,11 @@ func buildIDOf(name string) (string, bool) {
 	return parts[len(parts)-1], true
 }
 
-// removeResources removes, on the runtime in ctrctl.Cli, the containers,
-// networks and dev relay images of every build that dead reports, printing a
-// Removing line on w for each, and returns how many it removed. A listing
-// that fails is a runtime that did not answer, and is returned: the places
-// it did not look in are not reported clean.
+// removeResources removes, on the runtime in ctrctl.Cli, the containers and
+// networks of every build that dead reports, printing a Removing line on w
+// for each, and returns how many it removed. A listing that fails is a
+// runtime that did not answer, and is returned: the places it did not look in
+// are not reported clean.
 func removeResources(w io.Writer, dead func(id string) bool) (int, error) {
 	removed := 0
 	containers, err := listNames(listContainers...)
@@ -82,25 +81,7 @@ func removeResources(w io.Writer, dead func(id string) bool) (int, error) {
 			removed++
 		}
 	}
-	images, err := listNames(listImages...)
-	if err != nil {
-		return removed, err
-	}
-	for _, img := range images {
-		if id, ok := devRelayImageID(img); ok && dead(id) {
-			fmt.Fprintf(w, "Removing image: %s\n", img)
-			_, _ = ctrctl.ImageRm(nil, img)
-			removed++
-		}
-	}
 	return removed, nil
-}
-
-// devRelayImageID is the build ID of a dev build's relay image as the
-// runtime lists it: warden-relay:<id>, which podman lists under its default
-// registry as localhost/warden-relay:<id>.
-func devRelayImageID(img string) (string, bool) {
-	return strings.CutPrefix(strings.TrimPrefix(img, "localhost/"), "warden-relay:")
 }
 
 // removalOrder is names in the order a build's containers can be removed:

@@ -34,10 +34,14 @@ it imports at the commit `go.mod` pins. It moved here from
   runtime and with none; CI also runs the suite's lifecycle tier with Docker.
 - The kit pin is one commit of `buildwarden/buildwarden`, moved by one
   ordinary change: `go get github.com/buildwarden/buildwarden@<commit>`, then
-  `make tidy`. `go.mod` names the relay, the executor, `warden` and
+  `make tidy`. `go.mod` names the executor, `warden` and
   `driver-conformance` as tools, so all of them build at that pin. A package
   the driver needs that the kit does not export is a change to
   `buildwarden/buildwarden` first.
+- The relay is not built here. A build runs the release that
+  `defaultRelaySource` in [`internal/container/relay.go`](internal/container/relay.go)
+  pins, one URL, moved by one ordinary change that the guide's "The relay"
+  follows.
 - A change to the driver's flow updates `docs/how-it-works.md`, and one to
   what a user sees updates `docs/guide.md`, in the same change (FLOW-15,
   UX-01).
@@ -63,7 +67,7 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   driver's cases: `dist/warden driver list` and `doctor`; a default build
   that fetches over HTTPS, its ledger verified and its `driver.json` naming
   the driver found beside warden; `warden shell` under `script(1)` and its
-  exit codes; `relay_image = "dev"` and a relay image that cannot be pulled;
+  exit codes; the relay's cases, below;
   SIGINT, SIGTERM and the driver or warden killed mid-build, leaving nothing
   that `warden clean` does not remove; runtime selection by `--runtime`,
   `WARDEN_CTR_CLI` and `[driver.container] cli`, and finch's VM stopped with
@@ -74,15 +78,40 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   and `make test`, each exiting 0. It needs no container runtime.
 - **`container-any`**: the machine's own runtime, docker or podman (`.exe`
   names on Windows): `driver list` and `doctor`, a default build, the
-  interruptions (on Windows, Ctrl-C and the driver or warden killed), and
+  relay's cases, below, the interruptions (on Windows, Ctrl-C and the driver or warden killed), and
   `make driver-conformance` with that runtime and `--skip shell`.
 - **`linux-any`**: a Linux machine with docker and podman, each rootful and
   rootless: the `container-any` cases with each configuration it has, each
   run naming its configuration in the evidence.
 
+The relay's cases, on each host but `macos-any`, each a build of a few steps
+unless it says otherwise:
+
+1. nothing set, over HTTP and HTTPS and with an artifact, twice: the first
+   downloads the relay and builds its image, the second prints neither line;
+   `warden inspect` finds every signature valid, and `relay.log` names the
+   pinned version. A machine that has built before starts without the
+   `relay` directory in warden's cache directory and without the
+   `warden-relay-image` image, and removes only those: `warden clean --cache`
+   would also delete the VM drivers' prepared images;
+2. `relay_source` naming a relay binary on the machine, then a directory that
+   holds a release, with `relay_verify = "manifest"`;
+3. `relay_image` naming an image built on the machine with the guide's
+   Containerfile, then a reference that does not exist, which fails and tries
+   nothing else, then `alpine:3.20`, an image with no entry point, which fails
+   with `the relay (alpine:3.20) cannot be run` and a fix that names
+   `relay_image`. The evidence has the exit code of the runtime's own `run`
+   for it: the driver takes 126 and 127 for this failure, as docker and
+   podman give, and finch's 1 with the OCI runtime's words for a failed
+   exec, as finch gives no other code;
+4. `relay_image` with `relay_source`, refused before anything is created, and
+   `relay_image = "dev"`, refused the same way.
+
 On each host but `macos-any`, a case run again with buildwarden's warden and driver at the
 pin gives the same outcome and messages, apart from paths, build IDs,
-digests and the bug address. A case that cannot run (no runtime, a stopped
+digests, the bug address and the relay: the frozen copy runs the Go relay,
+builds it from source and reads none of the relay's three keys, so the
+relay's cases are not run with it. A case that cannot run (no runtime, a stopped
 VM the case does not start) gives the step back with the reason; the session
 changes nothing on the machine but the runtime's containers, networks and
 images that the cases make and `warden clean` removes.

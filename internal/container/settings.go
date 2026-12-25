@@ -10,10 +10,11 @@ import (
 // Settings are the container driver's flags and keys
 // (specs/driver-contract/v1.md, Configuration): the runtime and the relay
 // image, each under its key in [driver.container] and its old name in
-// [runtime], read until 1.0, with the two variables that set them; and
-// whether a build starts a stopped finch VM, a key alone: a Bool flag in
-// the kit can only turn a value on, and the override that matters is
-// false, and the contract allows the driver no new variable (DRV-C9).
+// [runtime], read until 1.0, with the two variables that set them; the
+// common keys of the relay's release; and whether a build starts a stopped
+// finch VM, a key alone: a Bool flag in the kit can only turn a value on,
+// and the override that matters is false, and the contract allows the
+// driver no new variable (DRV-C9).
 var Settings = []drivercmd.Setting{
 	{Name: "runtime", Type: drivercmd.String, Flag: "runtime",
 		Key: "driver.container.cli", Aliases: []string{"runtime.cli"},
@@ -23,7 +24,20 @@ var Settings = []drivercmd.Setting{
 		Key:     "driver.container.relay_image",
 		Aliases: []string{"runtime.relay_image"}, Env: "WARDEN_IMAGE",
 		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor},
-		Usage:    "relay image reference, or dev to build it from source"},
+		Usage: "image whose entry point is the relay, in place of a relay " +
+			"from relay_source"},
+	{Name: "relay-source", Type: drivercmd.String, Common: "relay_source",
+		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor},
+		Usage: "where the relay's release comes from, a path or an https URL " +
+			"(default " + defaultRelaySource + ")"},
+	{Name: "relay-shapes", Type: drivercmd.StringList, Common: "relay_shapes",
+		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor},
+		Usage: "what to take from the relay's release, in order (default [\"" +
+			relayEntry + "\"], the one entry this driver runs)"},
+	{Name: "relay-verify", Type: drivercmd.String, Common: "relay_verify",
+		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor},
+		Usage: "what to check of the relay's release: none (default), manifest or " +
+			"sha256:<hex>"},
 	{Name: "start-finch-vm", Type: drivercmd.Bool,
 		Key:      "driver.container.start_finch_vm",
 		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor},

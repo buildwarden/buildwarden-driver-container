@@ -334,6 +334,14 @@ func TestRelayNamespaceScript(t *testing.T) {
 	if strings.Index(s, "--dport 53") > strings.Index(s, "-j REJECT") {
 		t.Error("the relay's resolvers come after the refused blocks")
 	}
+	// Each resolver opened is named on a line of its own, from the one
+	// reading of resolv.conf, for the relay's claim; IPv6 ones are neither.
+	if opened := `--dport 53 -j ACCEPT
+  echo "` + relayResolverLine + `$ns"
+done`; !strings.Contains(s, opened) || strings.Count(s, "resolv.conf") != 1 ||
+		!strings.Contains(s, `$2 !~ /:/`) {
+		t.Errorf("the script does not name the resolvers it opens:\n%s", s)
+	}
 	// The namespace is dumped before warden's rules and after them.
 	if before, after, ok := strings.Cut(s, relayApplied); !ok ||
 		!strings.Contains(before, dumpScript) || strings.Contains(before, "ip6tables -P") ||
@@ -400,15 +408,16 @@ func TestRelayReference(t *testing.T) {
 }
 
 // isolateRelay keeps what the relay's namespace must hold, from the dumps
-// the sidecar printed before and after its rules, and fails when it printed
-// no such pair.
+// the sidecar printed before and after its rules, and the resolvers it
+// printed between them for the claim, and fails when it printed no such pair.
 func TestIsolateRelay(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out")
 	_, _ = fakeCLI(t, `"container run") cat '`+out+`' ;;`)
 	before := readTestdata(t, "buildlink-dump-docker-relay-before.txt")
 	after := readTestdata(t, "buildlink-dump-docker-relay.txt")
-	if err := os.WriteFile(out, []byte(before+relayApplied+"\n"+after), 0o644); err != nil {
+	if err := os.WriteFile(out, []byte(before+relayApplied+"\n"+
+		relayResolverLine+"127.0.0.11\n"+after), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b := &build{relayContainer: "warden-relay-k3v9x2ab", netnsImage: "warden-netns"}
@@ -417,6 +426,9 @@ func TestIsolateRelay(t *testing.T) {
 	}
 	if bad := compareDump("ns", parseDump(after), b.relayWant); bad != "" {
 		t.Errorf("relayWant: %s", bad)
+	}
+	if got := driver.UpstreamDNS(b.relayDNS); !slices.Equal(got, []string{"127.0.0.11"}) {
+		t.Errorf("relayDNS %v, want the resolver the sidecar opened", got)
 	}
 	if err := os.WriteFile(out, []byte(after), 0o644); err != nil {
 		t.Fatal(err)

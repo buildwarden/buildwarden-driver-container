@@ -97,9 +97,10 @@ var relayRefused = []string{"0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8",
 // answers such a request at once (502), as a host-mode relay does; the
 // rest, the internet, is the relay's. The runtime's resolver rules there
 // (docker's redirection of 127.0.0.11) are kept: the relay resolves through
-// them. It prints the namespace's dump before its rules and after them,
-// separated by relayApplied, from which relayReference makes what the check
-// compares with.
+// them. It prints the namespace's dump before its rules, relayApplied, a
+// line for each resolver it opened (relayResolverLine), which the relay's
+// claim names, and the dump after its rules; from the two dumps
+// relayReference makes what the check compares with.
 func relayNamespaceScript() string {
 	return "set -e\n" + dumpScript + "echo '" + relayApplied + "'\n" + ipv6Off +
 		`iptables -A OUTPUT -o lo -j ACCEPT
@@ -107,6 +108,7 @@ iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED -j ACCEPT
 for ns in $(awk '$1 == "nameserver" && $2 !~ /:/ { print $2 }' /etc/resolv.conf); do
   iptables -A OUTPUT -d "$ns" -p udp --dport 53 -j ACCEPT
   iptables -A OUTPUT -d "$ns" -p tcp --dport 53 -j ACCEPT
+  echo "` + relayResolverLine + `$ns"
 done
 for n in ` + strings.Join(relayRefused, " ") + `; do
   iptables -A OUTPUT -d "$n" -j REJECT
@@ -126,8 +128,9 @@ if [ -d /proc/sys/net/ipv6/conf ]; then
 fi
 `
 
-// relayApplied is the line relayNamespaceScript prints between the relay
-// namespace's dump before its rules and the dump after them.
+// relayApplied is the line relayNamespaceScript prints after the relay
+// namespace's dump before its rules; the resolvers and the dump after them
+// follow.
 const relayApplied = "==== warden applied its rules"
 
 // namespaceDump is a namespace as dumpScript reads it: its rules, a line

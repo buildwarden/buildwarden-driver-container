@@ -10,14 +10,14 @@ import (
 )
 
 const relayImageFix = "set it to an image reference such as " +
-	"ghcr.io/buildwarden/relay:v0.2.0 or to \"dev\", or remove it"
+	"registry.example/relay:v1, or remove it"
 
-// Empty, dev and references pass; a value shaped like an option, or holding
+// Empty and references pass (dev is TestRelayImageDev's); a value shaped like an option, or holding
 // a space or a control character, is refused from either key of the file and
 // from WARDEN_IMAGE, by the probe of run and by doctor, before the runtime is
 // resolved.
 func TestRelayImageShape(t *testing.T) {
-	passes := []string{"", "dev", "ghcr.io/buildwarden/relay:v0.2.0",
+	passes := []string{"", "ghcr.io/buildwarden/relay:v0.2.0",
 		"localhost:5000/relay@sha256:0123", "relay"}
 	refused := map[string]string{
 		"an option":                 "--volume=/:/host",

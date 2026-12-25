@@ -37,13 +37,14 @@ func dockerOnPath(t *testing.T, cases string) (log string) {
 const dockerAnswers = `"version --format") echo 27.3.1 ;;`
 
 // runtimeWithBuilds answers the version query, and the listings with two
-// builds' containers, networks and dev relay images: k3v9x2ab's and
-// live1234's.
+// builds' containers and networks: k3v9x2ab's and live1234's. It has the
+// images of a driver that built a relay for each build, and a wrapped relay,
+// which stay: no command removes an image.
 const runtimeWithBuilds = dockerAnswers + `
 "container ls") printf 'warden-build-k3v9x2ab\nwarden-relay-k3v9x2ab\n` +
 	`warden-holder-k3v9x2ab\nwarden-build-live1234\nother\n' ;;
 "network ls") printf 'bridge\nwarden-k3v9x2ab\nwarden-live1234\n' ;;
-"image ls") printf 'warden-relay:k3v9x2ab\nwarden-relay:live1234\nalpine:latest\n' ;;`
+"image ls") printf 'warden-relay:k3v9x2ab\nwarden-relay-image:0123456789abcdef\nalpine:latest\n' ;;`
 
 // calls are the log's lines that remove something.
 func removals(t *testing.T, log string) string {
@@ -68,8 +69,7 @@ func callContainer(t *testing.T, command string, req *drivercmd.Request) (
 	return res, out.String(), err
 }
 
-// reap removes one build's containers, network, dev relay image and work
-// directories on the runtime its state file names, and nothing of another
+// reap removes one build's containers, network and work directories on the runtime its state file names, and nothing of another
 // build; its own settings are not read (DRV-24, DRV-C10).
 func TestReapFromTheStateFile(t *testing.T) {
 	log := dockerOnPath(t, runtimeWithBuilds)
@@ -94,19 +94,23 @@ func TestReapFromTheStateFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reap: %v\n%s", err, out)
 	}
-	if res.Removed != 6 {
-		t.Errorf("removed %d, want 6:\n%s", res.Removed, out)
+	// Three containers, a network and a work directory: a build makes no
+	// image of its own any more, so none is removed with it.
+	if res.Removed != 5 {
+		t.Errorf("removed %d, want 5:\n%s", res.Removed, out)
 	}
 	got := removals(t, log)
 	for _, want := range []string{"warden-build-k3v9x2ab", "warden-relay-k3v9x2ab",
-		"warden-holder-k3v9x2ab", "network rm warden-k3v9x2ab",
-		"image rm warden-relay:k3v9x2ab"} {
+		"warden-holder-k3v9x2ab", "network rm warden-k3v9x2ab"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reap did not remove %s:\n%s", want, got)
 		}
 	}
 	if strings.Contains(got, "live1234") {
 		t.Errorf("reap removed another build's:\n%s", got)
+	}
+	if strings.Contains(got, "image") {
+		t.Errorf("reap removed an image:\n%s", got)
 	}
 	if _, err := os.Stat(work); !os.IsNotExist(err) {
 		t.Errorf("the work directory is left: %v", err)
@@ -160,13 +164,18 @@ func TestStateFileRuntimeChecked(t *testing.T) {
 // nor waited on by a live driver's waiter, and keeps the others (DRV-27, DRV-58).
 func TestCleanKeepsTheLiveBuilds(t *testing.T) {
 	log := dockerOnPath(t, runtimeWithBuilds)
+	// A temporary directory of the test's own: in the system's, clean would
+	// remove, and count, the work directories of the host's real builds.
 	res, out, err := callContainer(t, drivercmd.CmdClean, &drivercmd.Request{Contract: 1,
-		KeepIDs: []string{"live1234"}, Args: []string{"--runtime=docker"}})
+		TempDir: t.TempDir(), KeepIDs: []string{"live1234"},
+		Args: []string{"--runtime=docker"}})
 	if err != nil {
 		t.Fatalf("clean: %v\n%s", err, out)
 	}
 	got := removals(t, log)
-	if res.Removed != 5 || strings.Contains(got, "live1234") ||
+	// Three containers and a network, and no image, as in reap.
+	if res.Removed != 4 || strings.Contains(got, "live1234") ||
+		strings.Contains(got, "image") ||
 		!strings.Contains(got, "warden-build-k3v9x2ab") {
 		t.Errorf("removed %d:\n%s\n%s", res.Removed, got, out)
 	}
