@@ -19,6 +19,10 @@ starts.
 - Finch, Podman, or Docker
 - Works on: macOS, Linux, Windows — any platform with a container runtime
 - Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
+- `warden` later than 0.7.0-dev.8: that one and any older one refuse the
+  driver, whose `describe` states its host and its guests in fields they do not
+  know. `make warden` builds one that matches ([Building from
+  source](#building-from-source))
 
 No additional setup is needed beyond installing a container runtime.
 

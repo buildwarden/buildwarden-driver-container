@@ -219,7 +219,9 @@ func TestRunWritesTheState(t *testing.T) {
 	}
 }
 
-// describe is valid for the contract and lists what the driver implements.
+// describe is valid for the contract, lists what the driver implements, and
+// states the one guest it runs and no required program, as it takes any one of
+// three.
 func TestDescribe(t *testing.T) {
 	d, err := Driver().Description()
 	if err != nil {
@@ -227,7 +229,8 @@ func TestDescribe(t *testing.T) {
 	}
 	want := []string{"run", "reap", "doctor", "clean", "attach"}
 	if strings.Join(d.Commands, " ") != strings.Join(want, " ") || !d.Capabilities.Shell ||
-		d.Capabilities.VM || d.Name != "container" {
+		d.Name != "container" || len(d.Guests) != 1 ||
+		d.Guests[0] != "container:linux/"+runtime.GOARCH || d.External != nil {
 		t.Errorf("describe %+v", d)
 	}
 }
