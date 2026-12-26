@@ -21,7 +21,7 @@ import (
 // another: one release, moved by an ordinary change here, so that the relay
 // a build gets does not depend on the day.
 const defaultRelaySource = "https://github.com/buildwarden/buildwarden-relay/releases/" +
-	"download/v0.1.0-dev.2/"
+	"download/v1.0.0-dev.1/"
 
 // relayEntry is the one entry this driver runs, and its default
 // relay_shapes: the relay's Linux binary for the host's architecture, which
