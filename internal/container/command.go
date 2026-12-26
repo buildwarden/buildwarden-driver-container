@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 
 	"github.com/lesiw/ctrctl"
@@ -25,9 +26,11 @@ func Driver() *drivercmd.Driver {
 	return &drivercmd.Driver{
 		Describe: drivercmd.Describe{Name: "container", Version: Version,
 			Vendor: "buildwarden", BugURL: BugURL,
+			// No External: it lists programs that are all needed, and this
+			// driver takes any one of finch, podman and docker.
+			Guests: []string{"container:linux/" + runtime.GOARCH},
 			Capabilities: drivercmd.Capabilities{Shell: true, Keep: "none",
 				Exited: true, Containerfile: "translate",
-				GuestOS:        []string{"linux"},
 				ReservedRanges: []string{driver.ContainerBaseCIDR},
 				RelayShapes:    []string{relayEntry}},
 			Settings: Settings},
