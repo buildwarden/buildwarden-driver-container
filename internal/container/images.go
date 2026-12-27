@@ -122,9 +122,8 @@ func contentHash(parts ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// goBuildLinux cross-compiles a package for Linux on the host's architecture
-// (development builds), in the driver's source tree: one of this module's,
-// or one of the kit's at the version go.mod pins.
+// goBuildLinux cross-compiles a package of this module for Linux on the
+// host's architecture (development builds), in the driver's source tree.
 func goBuildLinux(pkg, out string) error {
 	root, err := sourceRoot()
 	if err != nil {

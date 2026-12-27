@@ -3,7 +3,7 @@ module github.com/buildwarden/buildwarden-driver-container
 go 1.26.3
 
 require (
-	github.com/buildwarden/buildwarden v0.7.0-dev.8.0.20261226204822-67f43c75913b
+	github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227010036-529d25b22543
 	github.com/fxamacker/cbor/v2 v2.9.3
 	github.com/lesiw/ctrctl v0.5.0
 )
@@ -13,7 +13,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
-	github.com/klauspost/compress v1.20.0 // indirect
+	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2 // indirect

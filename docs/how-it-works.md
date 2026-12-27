@@ -10,6 +10,9 @@ in BuildWarden's
 ## Container driver (`internal/container`, `cmd/warden-driver-container`)
 
 ```
+the driver embeds no warden-io (a plain go build) -> probe, run and doctor
+    are refused, fixable, before anything else; describe, reap, clean and
+    attach use none
 resolve the runtime (--runtime, WARDEN_CTR_CLI, [driver.container] cli, else
     the first of finch, podman, docker that is up; any other value is
     refused before anything is run) and write it to the state file
@@ -85,6 +88,9 @@ the relay's settings (probe of run, run, doctor), nothing downloaded:
         relay_source, relay_shapes or relay_verify set too -> refused,
             naming both places
     else relay_shapes and relay_verify are checked by the kit
+write the embedded warden-io into the work directory
+resolve the holder and sidecar images (below), first, so that a dev driver
+    outside its source tree fails with nothing downloaded or built
 resolve the relay's image, and try no other:
     relay_image set -> the engine has it: use it; else pull it
     else relaysource.Get (the kit's) of relay_source (unset: the release
@@ -190,24 +196,23 @@ images, which it publishes, and runs them by digest; with none set, the
 driver builds them from its embedded Containerfiles and tags them by content
 hash.
 
-A build from source, a dev build's executor and holder:
+A dev driver's holder:
 
 ```
 root := first directory above the driver's executable whose go.mod
         declares github.com/buildwarden/buildwarden-driver-container whole;
         the working directory is never looked at
-none -> fixable error naming the package, "<executable> (version dev) is
+none -> fixable error naming ./cmd/warden-pause, "<executable> (version dev) is
         not inside a buildwarden-driver-container source tree"; nothing is
         created
 in root, GOOS=linux CGO_ENABLED=0, for the host's architecture:
-    go build github.com/buildwarden/buildwarden/cmd/warden-io  -> the staged executor
-    go build ./cmd/warden-pause                                -> image warden-holder:<content hash>
+    go build ./cmd/warden-pause  -> image warden-holder:<content hash>
 ```
 
-The executor is the kit's, at the version `go.mod` pins. No build compiles a
-relay. A
-stamped driver takes `warden-io` from beside its own executable when it is
-there, else builds it the same way.
+The executor, `warden-io`, is the kit's, at the version `go.mod` pins, for
+Linux and the architecture the driver is built for. `make build` compiles it
+and embeds it in the driver, stamped or not, which looks for it nowhere else.
+No build compiles it or a relay.
 
 `warden shell` does the same with `initialize --hold`, starts the same waiter,
 whose exit it does not report, and opens a shell in the held environment once

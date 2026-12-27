@@ -20,12 +20,14 @@ import (
 
 // TestMain gives every test a local engine, so that none reads the
 // machine's own docker context or podman connection: tests of the engine
-// set the variables they are about.
+// set the variables they are about. It also gives them a stand-in for the
+// guest file a test build does not embed (TestNoGuestFiles takes it away).
 func TestMain(m *testing.M) {
 	os.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
 	os.Setenv("CONTAINER_HOST", "unix:///run/podman/podman.sock")
 	os.Unsetenv("DOCKER_CONTEXT")
 	os.Unsetenv("CONTAINER_CONNECTION")
+	guestFiles = func() ([]byte, error) { return standInWardenIO, nil }
 	os.Exit(m.Run())
 }
 

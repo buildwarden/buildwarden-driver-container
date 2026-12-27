@@ -49,10 +49,10 @@ type state struct {
 	Runtime string `json:"runtime"`
 }
 
-// preflight is the probe of run: it refuses relay settings that cannot be
-// used (relaySettings), and resolves the runtime (the setting, else
-// detection), refusing one that is not supported or not installed, or a
-// detected one that does not answer, or whose engine is not on this machine
+// preflight is the probe of run: it refuses a driver without its guest files
+// and relay settings that cannot be used (buildRunner), and resolves the
+// runtime (the setting, else detection), refusing one that is not supported
+// or not installed, or a detected one that does not answer, or whose engine is not on this machine
 // (the build link's engine), before anything is created (Behaviour 20). A
 // named runtime's engine is not asked here; the build's first engine call is
 // (checkEngine).
@@ -78,9 +78,13 @@ func checkedRunner(set driver.Settings) (*runner, error) {
 	return d, nil
 }
 
-// buildRunner checks set's relay settings and resolves its runtime, as a
+// buildRunner checks that the driver has its guest files, without which it
+// builds nothing, and set's relay settings, and resolves its runtime, as a
 // build does (resolveBuildRuntime).
 func buildRunner(set driver.Settings) (*runner, error) {
+	if _, err := guestFiles(); err != nil {
+		return nil, err
+	}
 	relay, err := relaySettings(set)
 	if err != nil {
 		return nil, err
@@ -232,11 +236,12 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 	return removed + n, err
 }
 
-// doctor checks what a build checks before it creates anything: the relay's
-// settings, with nothing downloaded, and the runtime, which it names (DRV-25). It resolves the
-// runtime as the build does, so the two choose the same one, and is the
-// health check of it (doctorRuntime): a named runtime must answer its
-// check within doctorTimeout, and one that does not blocks it with the
+// doctor checks what a build checks before it creates anything: the driver's
+// own guest files, the relay's settings, with nothing downloaded, and the
+// runtime, which it names (DRV-25). It resolves the runtime as the build
+// does, so the two choose the same one, and is the health check of it
+// (doctorRuntime): a named runtime must answer its check within
+// doctorTimeout, and one that does not blocks it with the
 // fixable error and the start hint (a28). It never starts finch's VM: a
 // stopped one that a build would start (start_finch_vm true) is reported
 // on a line under the runtime's, and does not block (Decision 6, a8). Then
@@ -244,6 +249,9 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 // part has its line (doctorLinkLines). warden prints ok after it when
 // nothing blocks.
 func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
+	if _, err := guestFiles(); err != nil {
+		return false, err
+	}
 	if _, err := relaySettings(req.Settings); err != nil {
 		return false, err
 	}

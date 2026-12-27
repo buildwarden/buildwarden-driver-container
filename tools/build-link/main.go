@@ -161,7 +161,7 @@ func setup() (*run, error) {
 	}
 	steps := [][]string{
 		{"go", "build", "-o", filepath.Join(r.ctx, "probe"), "./tools/build-link/probe"},
-		{"go", "build", "-tags", "buildlinkfault", "-o",
+		{"go", "build", "-tags", "guestfiles,buildlinkfault", "-o",
 			filepath.Join(filepath.Dir(r.fault), "warden-driver-container"+exe),
 			"./cmd/warden-driver-container"},
 	}
