@@ -3,7 +3,7 @@ module github.com/buildwarden/buildwarden-driver-container
 go 1.26.3
 
 require (
-	github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227180350-4399c9d6b0aa
+	github.com/buildwarden/buildwarden v0.7.0-dev.9.0.20261227190155-760dce062702
 	github.com/fxamacker/cbor/v2 v2.9.3
 	github.com/lesiw/ctrctl v0.5.0
 )
