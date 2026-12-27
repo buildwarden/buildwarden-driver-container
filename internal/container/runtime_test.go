@@ -69,7 +69,7 @@ func newRuntimeTest(t *testing.T) *runtimeTest {
 	r := &runtimeTest{t: t, project: t.TempDir()}
 	t.Chdir(r.project)
 	t.Setenv("WARDEN_CTR_CLI", "")
-	t.Setenv("WARDEN_IMAGE", "")
+	t.Setenv("WARDEN_RELAY_IMAGE", "")
 	return r
 }
 

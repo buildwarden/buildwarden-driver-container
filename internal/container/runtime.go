@@ -34,7 +34,7 @@ var lookPath = exec.LookPath
 const (
 	cliFromFlag       = "--runtime"
 	cliFromEnv        = "WARDEN_CTR_CLI"
-	relayImageFromEnv = "WARDEN_IMAGE"
+	relayImageFromEnv = "WARDEN_RELAY_IMAGE"
 )
 
 // keyInFile words a source the kit gives for a key read from a file,

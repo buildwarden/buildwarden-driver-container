@@ -26,7 +26,7 @@ docker):
 make build    # dist/warden-driver-container, with warden-io embedded
 make warden   # dist/warden, at the BuildWarden version go.mod pins
 dist/warden driver list   # container: dist/warden-driver-container, beside warden
-dist/warden build .
+dist/warden build --guest container:linux --dockerfile Dockerfile
 ```
 
 `make test` runs the tests, the driver contract's static tier among them;

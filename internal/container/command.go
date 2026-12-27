@@ -30,7 +30,7 @@ func Driver() *drivercmd.Driver {
 			// driver takes any one of finch, podman and docker.
 			Guests: []string{"container:linux/" + runtime.GOARCH},
 			Capabilities: drivercmd.Capabilities{Shell: true, Keep: "none",
-				Exited: true, Containerfile: "translate",
+				Exited:         true,
 				ReservedRanges: []string{driver.ContainerBaseCIDR},
 				RelayShapes:    []string{relayEntry}},
 			Settings: Settings},
@@ -118,7 +118,7 @@ func run(ctx context.Context, start *driver.Start, host driver.Host) ([]string, 
 	if err := checkEngine(ctx, d.runtime, start.Settings, d.startFinchVM); err != nil {
 		return nil, err
 	}
-	req := &driver.BuildRequest{ContextDir: start.ContextDir, Image: start.Image,
+	req := &driver.BuildRequest{ContextDir: start.ContextDir,
 		GuestOS: start.GuestOS, BuildScript: start.BuildScript,
 		BaseImage: start.BaseImage, TempDir: start.TempDir}
 	return d.Run(ctx, req, start, host)

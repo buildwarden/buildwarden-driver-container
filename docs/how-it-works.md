@@ -83,7 +83,7 @@ the engine (probe of run, run, doctor; not clean, reap, attach):
     (<endpoint>)" and, for each part below, "build link: <part>: made by
     each build and checked before it starts"
 the relay's settings (probe of run, run, doctor), nothing downloaded:
-    relay_image set (WARDEN_IMAGE and [runtime] relay_image included):
+    relay_image set (WARDEN_RELAY_IMAGE and [runtime] relay_image included):
         "dev", or not an image reference -> refused
         relay_source, relay_shapes or relay_verify set too -> refused,
             naming both places

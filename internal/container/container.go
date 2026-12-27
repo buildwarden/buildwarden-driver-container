@@ -347,15 +347,6 @@ func (b *build) shellExitCode(execErr error) (int, bool) {
 
 // --- build lifecycle ---
 
-// containerfileName is the Containerfile for a message: its path when the
-// request has one, which a driver binary's start message does not carry.
-func containerfileName(path string) string {
-	if path == "" {
-		return "the build's Containerfile"
-	}
-	return path
-}
-
 // setup readies everything the relay and the build container need: the
 // work directory, the executor, the support and relay images, the base image
 // and its environment record, and the build's network. It returns the
@@ -368,14 +359,16 @@ func (b *build) setup(ctx context.Context) (*relaycfg.Environment, error) {
 	if b.workDir, err = driver.NewWorkDir(b.req, "container-"+b.buildID); err != nil {
 		return nil, err
 	}
-	// warden translated the Containerfile on the host and staged the script,
-	// a build input the guest fetches from the relay (BOOT-04).
+	// The image is the one named with the build's script, or its Containerfile's
+	// FROM; warden staged the script, translated from the Containerfile if there
+	// is one, a build input the guest fetches from the relay (BOOT-04).
+	// warden refuses a build with no image itself; this is for another
+	// orchestrator.
 	b.baseImage = b.req.BaseImage
 	if b.baseImage == "" {
-		return nil, driver.Fixable("give the Containerfile a FROM image the container "+
-			"runtime can pull",
-			"%s names no base image to run (FROM scratch, or none)",
-			containerfileName(b.req.Containerfile))
+		return nil, driver.Fixable("name one the container runtime can pull: with "+
+			"--image beside --script, or as the Containerfile's FROM",
+			"the build names no image to run in")
 	}
 
 	if err := b.stageExecutor(); err != nil {

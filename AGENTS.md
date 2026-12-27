@@ -64,13 +64,16 @@ at the kit pin (`go list -m github.com/buildwarden/buildwarden` names it), for
 the cases that compare with the frozen copy. `macos-any` needs none of this
 set-up: its two commands are its whole run. The cases are the item's
 design's "Tests"; every command, exit code and line of evidence is recorded.
+`warden` looks for no Dockerfile, so each build names what it builds: `--guest
+container:linux` with `--dockerfile <file>`, or with `--script <file> --image
+<image>`.
 
 - **`macos-finch`**: finch with its VM running (the profile's check). The
   driver's cases: `dist/warden driver list` and `doctor`; the one-file cases,
   below; a default build
   that fetches over HTTPS, its ledger verified and its `driver.json` naming
   the driver found beside warden; `warden shell` under `script(1)` and its
-  exit codes; the relay's cases, below;
+  exit codes; the relay's cases, below; the input's cases, below;
   SIGINT, SIGTERM and the driver or warden killed mid-build, leaving nothing
   that `warden clean` does not remove; runtime selection by `--runtime`,
   `WARDEN_CTR_CLI` and `[driver.container] cli`, and finch's VM stopped with
@@ -81,7 +84,7 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   and `make test`, each exiting 0. It needs no container runtime.
 - **`container-any`**: the machine's own runtime, docker or podman (`.exe`
   names on Windows): `driver list` and `doctor`, a default build, the
-  one-file cases and the relay's cases, below, the interruptions (on Windows, Ctrl-C and the driver or warden killed), and
+  one-file cases, the relay's and the input's cases, below, the interruptions (on Windows, Ctrl-C and the driver or warden killed), and
   `make driver-conformance` with that runtime and `--skip shell`.
 - **`linux-any`**: a Linux machine with docker and podman, each rootful and
   rootless: the `container-any` cases with each configuration it has, each
@@ -138,12 +141,24 @@ unless it says otherwise:
 4. `relay_image` with `relay_source`, refused before anything is created, and
    `relay_image = "dev"`, refused the same way.
 
+The input's cases, on each host but `macos-any`, small builds:
+
+1. `--dockerfile`; and `--script` with `--image`, in a directory with no
+   Containerfile anywhere;
+2. `WARDEN_RELAY_IMAGE` naming an image that does not exist: the build fails at
+   the relay, naming the variable;
+3. `WARDEN_IMAGE` set and `--dockerfile`: the `input:` line says `not used:
+   WARDEN_IMAGE`, and the default relay runs;
+4. refused with no output directory made: `--script` alone, `--image` alone, and
+   nothing named in a directory that holds a `Dockerfile` and a `build.sh`.
+
 On each host but `macos-any`, a case run again with buildwarden's warden and driver at the
 pin gives the same outcome and messages, apart from paths, build IDs,
 digests, the bug address and the relay: the frozen copy runs the Go relay,
 builds it from source and reads none of the relay's three keys, and it
-compiles its `warden-io`, so the relay's and the one-file cases are not run
-with it. A case that cannot run (no runtime, a stopped
+compiles its `warden-io`; its messages call the relay image's variable
+`WARDEN_IMAGE`, though `warden` takes only `WARDEN_RELAY_IMAGE`. So the relay's
+and the one-file cases are not run with it. A case that cannot run (no runtime, a stopped
 VM the case does not start) gives the step back with the reason; the session
 changes nothing on the machine but the runtime's containers, networks and
 images that the cases make and `warden clean` removes.

@@ -260,7 +260,7 @@ func fakeRuntimes(t *testing.T, replies map[string]reply) {
 	}
 	onlyOnPath(t, dir)
 	t.Setenv("WARDEN_CTR_CLI", "")
-	t.Setenv("WARDEN_IMAGE", "")
+	t.Setenv("WARDEN_RELAY_IMAGE", "")
 }
 
 // runRuntime is the runtime run's probe chooses, or its error.
@@ -409,7 +409,7 @@ func TestDoctorAsksEachRuntimeAtMostTwice(t *testing.T) {
 			}
 			onlyOnPath(t, bin)
 			t.Setenv("WARDEN_CTR_CLI", "")
-			t.Setenv("WARDEN_IMAGE", "")
+			t.Setenv("WARDEN_RELAY_IMAGE", "")
 			_, _ = doctorSays(t)
 			if got, _ := os.ReadFile(probed); string(got) != tc.want {
 				t.Errorf("doctor asked %q, want %q", got, tc.want)
@@ -481,7 +481,7 @@ func TestBuildEngineCheckWaitsDoctorTimeout(t *testing.T) {
 			onlyOnPath(t, dir)
 			shortTimeouts(t, 50*time.Millisecond, tc.doctor)
 			t.Setenv("WARDEN_CTR_CLI", "podman")
-			t.Setenv("WARDEN_IMAGE", "")
+			t.Setenv("WARDEN_RELAY_IMAGE", "")
 			set, err := drivercmd.Resolve("container", Settings, drivercmd.CmdRun, nil,
 				"", os.Environ())
 			if err != nil {

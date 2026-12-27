@@ -2,11 +2,13 @@ package container
 
 import (
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/buildwarden/buildwarden/driver"
+	"github.com/buildwarden/buildwarden/driver/drivercmd"
 )
 
 const relayImageFix = "set it to an image reference such as " +
@@ -14,7 +16,7 @@ const relayImageFix = "set it to an image reference such as " +
 
 // Empty and references pass (dev is TestRelayImageDev's); a value shaped like an option, or holding
 // a space or a control character, is refused from either key of the file and
-// from WARDEN_IMAGE, by the probe of run and by doctor, before the runtime is
+// from WARDEN_RELAY_IMAGE, by the probe of run and by doctor, before the runtime is
 // resolved.
 func TestRelayImageShape(t *testing.T) {
 	passes := []string{"", "ghcr.io/buildwarden/relay:v0.2.0",
@@ -35,7 +37,7 @@ func TestRelayImageShape(t *testing.T) {
 	// test, which is not this test's subject.
 	isRuntimeError := func(err error) bool {
 		return err != nil && !strings.Contains(err.Error(), "relay_image") &&
-			!strings.Contains(err.Error(), "WARDEN_IMAGE")
+			!strings.Contains(err.Error(), "WARDEN_RELAY_IMAGE")
 	}
 	commands := map[string]func(r *runtimeTest) error{
 		"the probe of run": runtimeCommands[0].call,
@@ -72,14 +74,30 @@ func TestRelayImageShape(t *testing.T) {
 					wantFixable(t, call(r), msg, relayImageFix)
 				})
 			}
-			t.Run(cmd+" refuses "+name+" from WARDEN_IMAGE", func(t *testing.T) {
+			t.Run(cmd+" refuses "+name+" from WARDEN_RELAY_IMAGE", func(t *testing.T) {
 				r := newRuntimeTest(t)
 				r.configure("[driver.container]\nrelay_image = \"dev\"\n")
-				t.Setenv("WARDEN_IMAGE", v)
-				wantFixable(t, call(r), "WARDEN_IMAGE is "+strconv.Quote(v)+
+				t.Setenv("WARDEN_RELAY_IMAGE", v)
+				wantFixable(t, call(r), "WARDEN_RELAY_IMAGE is "+strconv.Quote(v)+
 					": not an image reference", relayImageFix)
 			})
 		}
+	}
+}
+
+// WARDEN_IMAGE, the variable's earlier name, is the build's image: the driver
+// does not take it for the relay's, whatever it holds.
+func TestWardenImageIsNotTheRelays(t *testing.T) {
+	r := newRuntimeTest(t)
+	r.configure("")
+	t.Setenv("WARDEN_IMAGE", "--help")
+	set, err := drivercmd.Resolve("container", Settings, drivercmd.CmdRun, nil, "",
+		os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := set.String("relay-image"); ok {
+		t.Errorf("relay-image = %q, from %s", v, set.Source("relay-image"))
 	}
 }
 
