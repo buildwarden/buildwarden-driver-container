@@ -43,6 +43,15 @@ func stampedVersion(t *testing.T) {
 	t.Cleanup(func() { Version = old })
 }
 
+// A build that names no image is refused before the runtime is asked for one.
+func TestNoImage(t *testing.T) {
+	b := &build{d: &runner{runtime: "docker"}, buildID: "k3v9x2ab",
+		req: &driver.BuildRequest{Quiet: true, TempDir: t.TempDir()}}
+	_, err := b.setup(t.Context())
+	wantFixable(t, err, "the build names no image to run in", "name one the container "+
+		"runtime can pull: with --image beside --script, or as the Containerfile's FROM")
+}
+
 // A driver built without its guest files, as this test binary is, refuses a
 // build, its probe and doctor, stamped or not and whatever lies beside it,
 // before the runtime is asked anything and before a file is made. What uses

@@ -205,12 +205,14 @@ type result struct {
 	out  string
 }
 
-// runtimeArgs names the runtime when -runtime did.
-func (r *run) runtimeArgs() []string {
-	if *rtFlag == "" {
-		return nil
+// driverArgs names the driver, as warden's own choice is a virtual machine where
+// one fits, and the runtime when -runtime did.
+func (r *run) driverArgs() []string {
+	args := []string{"--driver", "container"}
+	if *rtFlag != "" {
+		args = append(args, "--runtime", r.rt)
 	}
-	return []string{"--runtime", r.rt}
+	return args
 }
 
 // command runs bin with args and env added, records it under name in the
@@ -241,9 +243,9 @@ func (r *run) record(name string, env, argv []string, b []byte, err error) resul
 	return res
 }
 
-// warden1 runs `warden <verb> <args> [--runtime]` with dist/warden.
+// warden1 runs `warden <verb> <args> --driver container [--runtime]` with dist/warden.
 func (r *run) warden1(verb string, args []string, name string) result {
-	return r.command(name, nil, r.warden, append(append([]string{verb}, r.runtimeArgs()...),
+	return r.command(name, nil, r.warden, append(append([]string{verb}, r.driverArgs()...),
 		args...)...)
 }
 
@@ -257,8 +259,8 @@ func (r *run) build(name, w string, env []string, base string, args ...string) r
 		return result{code: -1, out: err.Error()}
 	}
 	out := filepath.Join(r.out, name+"-output")
-	return r.command(name, env, w, append(append([]string{"build"}, r.runtimeArgs()...),
-		"-o", out, cf)...)
+	return r.command(name, env, w, append(append([]string{"build"}, r.driverArgs()...),
+		"-o", out, "--dockerfile", cf, r.ctx)...)
 }
 
 // report prints and records one case's line, and logs why it failed. A
@@ -486,8 +488,8 @@ func (r *run) holdBuild(name string) (map[string]string, func(), error) {
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	args := append(append([]string{"build"}, r.runtimeArgs()...), "-o",
-		filepath.Join(r.out, name+"-output"), cf)
+	args := append(append([]string{"build"}, r.driverArgs()...), "-o",
+		filepath.Join(r.out, name+"-output"), "--dockerfile", cf, r.ctx)
 	cmd := exec.CommandContext(ctx, r.warden, args...)
 	cmd.Cancel = func() error { return interrupt(cmd.Process) }
 	cmd.WaitDelay = 2 * time.Minute
@@ -653,9 +655,9 @@ func (r *run) remoteEngine() {
 		return
 	}
 	res := r.command("4-engine", []string{v}, r.warden, append(append([]string{"build"},
-		r.runtimeArgs()...), "-o", out, cf)...)
+		r.driverArgs()...), "-o", out, "--dockerfile", cf, r.ctx)...)
 	d := r.command("4-engine", []string{v}, r.warden, append([]string{"doctor"},
-		r.runtimeArgs()...)...)
+		r.driverArgs()...)...)
 	var problems []string
 	if res.code != 1 || !strings.Contains(res.out, "ERROR: build link: engine: ") {
 		problems = append(problems, fmt.Sprintf("build: exit %d, want 1 and the engine's "+
@@ -685,8 +687,8 @@ func (r *run) shellCase(id, what string, targets []string, want map[string][]str
 		r.report(id, what, []string{err.Error()}, "")
 		return
 	}
-	argv := append(append([]string{r.warden, "shell"}, r.runtimeArgs()...),
-		"-o", filepath.Join(r.out, id+"-output"), cf)
+	argv := append(append([]string{r.warden, "shell"}, r.driverArgs()...),
+		"-o", filepath.Join(r.out, id+"-output"), "--dockerfile", cf, r.ctx)
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
 		cmd = exec.Command("script", append([]string{"-q", "/dev/null"}, argv...)...)

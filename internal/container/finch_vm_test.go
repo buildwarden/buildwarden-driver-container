@@ -131,7 +131,7 @@ func installFinch(t *testing.T, state, start string, others map[string]reply) *f
 	}
 	onlyOnPath(t, dir)
 	t.Setenv("WARDEN_CTR_CLI", "")
-	t.Setenv("WARDEN_IMAGE", "")
+	t.Setenv("WARDEN_RELAY_IMAGE", "")
 	return f
 }
 

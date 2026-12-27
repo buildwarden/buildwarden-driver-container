@@ -22,7 +22,7 @@ var Settings = []drivercmd.Setting{
 		Usage: "container runtime (finch, podman, docker)"},
 	{Name: "relay-image", Type: drivercmd.String,
 		Key:     "driver.container.relay_image",
-		Aliases: []string{"runtime.relay_image"}, Env: "WARDEN_IMAGE",
+		Aliases: []string{"runtime.relay_image"}, Env: "WARDEN_RELAY_IMAGE",
 		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor},
 		Usage: "image whose entry point is the relay, in place of a relay " +
 			"from relay_source"},

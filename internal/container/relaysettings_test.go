@@ -68,7 +68,7 @@ func TestRelayImageBesideReleaseKeys(t *testing.T) {
 	images := []struct{ table, label string }{
 		{"driver.container", "[driver.container] relay_image"},
 		{"runtime", "[runtime] relay_image"},
-		{"", "WARDEN_IMAGE"},
+		{"", "WARDEN_RELAY_IMAGE"},
 	}
 	for key, values := range keys {
 		for _, value := range values {
@@ -82,7 +82,7 @@ func TestRelayImageBesideReleaseKeys(t *testing.T) {
 							body := "[" + table + "]\n" + key + " = " + value + "\n"
 							switch img.table {
 							case "":
-								t.Setenv("WARDEN_IMAGE", image)
+								t.Setenv("WARDEN_RELAY_IMAGE", image)
 							case table: // one table, both keys
 								body += "relay_image = \"" + image + "\"\n"
 							default:
@@ -119,8 +119,8 @@ func TestRelayImageDev(t *testing.T) {
 				" is \"dev\": the driver no longer builds a relay from source", fix)
 		}
 		r := newRuntimeTest(t)
-		t.Setenv("WARDEN_IMAGE", "dev")
-		wantFixable(t, cmd.call(r), "WARDEN_IMAGE is \"dev\": the driver no longer "+
+		t.Setenv("WARDEN_RELAY_IMAGE", "dev")
+		wantFixable(t, cmd.call(r), "WARDEN_RELAY_IMAGE is \"dev\": the driver no longer "+
 			"builds a relay from source", fix)
 	}
 }

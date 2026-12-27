@@ -19,9 +19,8 @@ starts.
 - Finch, Podman, or Docker
 - Works on: macOS, Linux, Windows — any platform with a container runtime
 - Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
-- `warden` later than 0.7.0-dev.8: that one and any older one refuse the
-  driver, whose `describe` states its host and its guests in fields they do not
-  know. `make warden` builds one that matches ([Building from
+- `warden` later than 0.7.0-dev.9: that one and any older one refuse the
+  driver, whose `describe` leaves out a capability they require. `make warden` builds one that matches ([Building from
   source](#building-from-source))
 
 No additional setup is needed beyond installing a container runtime. The
@@ -49,7 +48,7 @@ To use another runtime, such as `docker`, name it with `--runtime`,
 read until 1.0):
 
 ```sh
-warden build --runtime podman .
+warden build --driver container --runtime podman --dockerfile Dockerfile
 ```
 
 ```toml
@@ -118,7 +117,8 @@ precedence, the commands that check the value and the error.
 
 ## How It Works
 
-- Uses your Dockerfile/Containerfile as the build specification
+- Builds what you name: a Dockerfile/Containerfile, or a script in an image
+  ([Examples](#examples)). It looks for neither, and has no default image
 - The relay container answers all of the build's network traffic (MITM
   proxy and DNS), and reaches only what a host-mode relay reaches
 - The build container has no `CAP_NET_ADMIN` and no `CAP_NET_RAW`, and runs
@@ -189,8 +189,9 @@ relay_source = "/home/ana/relay_linux_amd64"
 ### Naming an image
 
 `[driver.container] relay_image` (old name `[runtime] relay_image`), or
-`WARDEN_IMAGE`, which replaces it, names an image to run in place of a
-release:
+`WARDEN_RELAY_IMAGE`, which replaces it, names an image to run in place of a
+release. (`WARDEN_IMAGE`, which was that variable, now names the image a build's
+script runs in.)
 
 ```toml
 [driver.container]
@@ -359,20 +360,31 @@ on a host.
 
 ## Examples
 
-Build the current directory (auto-detects Dockerfile):
+Build a Dockerfile, with the current directory as its context:
 ```sh
-warden build .
+warden build --guest container:linux --dockerfile Dockerfile
 ```
 
-Specify a project path:
+A project elsewhere:
 ```sh
-warden build --driver container ./my-project
+warden build --guest container:linux --dockerfile ./my-project/Dockerfile ./my-project
 ```
 
-Build with a specific Containerfile:
+Run a script in an image, with no Dockerfile:
 ```sh
-warden build ./examples/Dockerfile.pip
+warden build --guest container:linux --script build.sh --image alpine:3.21
 ```
+
+Name it once, in `warden.toml`, for `warden build --guest container:linux`:
+```toml
+[build.driver.container]
+dockerfile = "Dockerfile"
+```
+
+`warden` resolves what to build before it starts the driver, and refuses a build
+that names nothing, a script with no image, and a Dockerfile with no `FROM` image
+or `FROM scratch` ([the build
+input](https://buildwarden.github.io/buildwarden/guide/configuration.html#the-build-input)).
 
 ## The container runtime
 

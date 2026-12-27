@@ -167,10 +167,10 @@ func TestNamedRelayImage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, log := fakeCLI(t, tc.runtime)
-			b, out := relayBuild(t, relayChoice{image: image, imageWhere: "WARDEN_IMAGE"})
+			b, out := relayBuild(t, relayChoice{image: image, imageWhere: "WARDEN_RELAY_IMAGE"})
 			err := b.resolveRelayImage(context.Background())
 			if tc.err != "" {
-				wantFixable(t, err, tc.err, "check that WARDEN_IMAGE names an image "+
+				wantFixable(t, err, tc.err, "check that WARDEN_RELAY_IMAGE names an image "+
 					"the container runtime has or can pull")
 			} else if err != nil {
 				t.Errorf("got %v, want none", err)
@@ -213,11 +213,11 @@ func TestRelayContainerStart(t *testing.T) {
 // error names the setting to check.
 func TestRelayNotStarted(t *testing.T) {
 	_, log := fakeCLI(t, `"container run") echo 'exec: not found' >&2; exit 127 ;;`)
-	b := &build{d: &runner{relay: relayChoice{image: "alpine", imageWhere: "WARDEN_IMAGE"}},
+	b := &build{d: &runner{relay: relayChoice{image: "alpine", imageWhere: "WARDEN_RELAY_IMAGE"}},
 		buildID: "k3v9x2ab", relayImage: "alpine"}
 	_, err := b.startRelayContainer("t")
 	wantFixable(t, err, "the relay (alpine) cannot be run: exec: not found",
-		"check that WARDEN_IMAGE names a relay for this machine, or an image whose "+
+		"check that WARDEN_RELAY_IMAGE names a relay for this machine, or an image whose "+
 			"entry point is one")
 	if calls := callsOf(log); strings.Count(calls, "container run") != 1 ||
 		!strings.Contains(calls, "container rm --force warden-relay-k3v9x2ab") {
@@ -248,12 +248,13 @@ func TestRelayNotStartedExitOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			fakeCLI(t, `"container run") cat '`+f+`' >&2; exit 1 ;;`)
-			b := &build{d: &runner{relay: relayChoice{image: "alpine:3.20", imageWhere: "WARDEN_IMAGE"}},
+			b := &build{d: &runner{relay: relayChoice{image: "alpine:3.20",
+				imageWhere: "WARDEN_RELAY_IMAGE"}},
 				buildID: "k3v9x2ab", relayImage: "alpine:3.20"}
 			_, err := b.startRelayContainer("t")
 			if tc.fixable {
 				wantFixable(t, err, "the relay (alpine:3.20) cannot be run: "+tc.stderr,
-					"check that WARDEN_IMAGE names a relay for this machine, or an image whose "+
+					"check that WARDEN_RELAY_IMAGE names a relay for this machine, or an image whose "+
 						"entry point is one")
 				return
 			}
@@ -317,8 +318,8 @@ func TestRelayStopped(t *testing.T) {
 			relay       relayChoice
 			what, check string
 		}{
-			{relayChoice{image: "alpine", imageWhere: "WARDEN_IMAGE"}, "alpine",
-				"WARDEN_IMAGE"},
+			{relayChoice{image: "alpine", imageWhere: "WARDEN_RELAY_IMAGE"}, "alpine",
+				"WARDEN_RELAY_IMAGE"},
 			{fromSource("/srv/relay"), "/srv/relay", "[driver] relay_source in /w.toml"},
 			{relayChoice{source: defaultRelaySource}, defaultRelaySource,
 				"the driver's default relay_source"},

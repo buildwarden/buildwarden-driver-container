@@ -28,7 +28,7 @@ func dockerOnPath(t *testing.T, cases string) (log string) {
 		"'\ncase \"$1 $2\" in\n"+cases+"\nesac\n")
 	t.Setenv("PATH", dir)
 	t.Setenv("WARDEN_CTR_CLI", "")
-	t.Setenv("WARDEN_IMAGE", "")
+	t.Setenv("WARDEN_RELAY_IMAGE", "")
 	return log
 }
 
