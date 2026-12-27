@@ -150,9 +150,18 @@ func TestDevBuildAloneFailsFirst(t *testing.T) {
 		req: &driver.BuildRequest{BaseImage: "alpine", TempDir: t.TempDir()}}
 	t.Cleanup(func() { _ = os.RemoveAll(b.workDir) })
 	_, err := b.setup(context.Background())
-	if err == nil || !strings.HasPrefix(err.Error(),
-		"holder image: building ./cmd/warden-pause from source: ") {
-		t.Errorf("setup = %v, want the holder's error", err)
+	if err == nil {
+		t.Fatal("setup passed, want the holder's error")
+	}
+	// What warden prints is what the kit sends, which is only the
+	// FixableError's own message and fix: it must name what was being made,
+	// as the guide gives it, and keep the fix.
+	sent := drivercmd.ErrorObject(err)
+	if sent.Code != drivercmd.CodeFixable || !strings.HasPrefix(sent.Msg,
+		"holder image: building ./cmd/warden-pause from source: ") ||
+		!strings.HasSuffix(sent.Msg, " is not inside a buildwarden-driver-container source tree") ||
+		!strings.HasPrefix(sent.Fix, "run 'make build' in the container driver's source tree") {
+		t.Errorf("sent %+v for %v, want the holder's fixable error", sent, err)
 	}
 	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the runtime was asked: %s", callsOf(log))
