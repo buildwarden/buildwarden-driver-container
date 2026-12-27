@@ -23,7 +23,7 @@ from this repository, with Go and a container runtime (finch, podman or
 docker):
 
 ```sh
-make build    # dist/warden-driver-container
+make build    # dist/warden-driver-container, with warden-io embedded
 make warden   # dist/warden, at the BuildWarden version go.mod pins
 dist/warden driver list   # container: dist/warden-driver-container, beside warden
 dist/warden build .

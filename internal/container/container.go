@@ -36,12 +36,13 @@ import (
 
 	"github.com/lesiw/ctrctl"
 
+	"github.com/buildwarden/buildwarden-driver-container/internal/container/guestfiles"
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/relaycfg"
 )
 
 // Version is the driver binary's version, stamped at build time; "dev" for
-// a build from the source tree, which builds its executor from it.
+// a build from the source tree.
 var Version = "dev"
 
 // runner runs builds inside containers on one runtime, with network
@@ -356,7 +357,7 @@ func containerfileName(path string) string {
 }
 
 // setup readies everything the relay and the build container need: the
-// work directory, the executor, the relay and support images, the base image
+// work directory, the executor, the support and relay images, the base image
 // and its environment record, and the build's network. It returns the
 // environment record, nil when it could not be read.
 func (b *build) setup(ctx context.Context) (*relaycfg.Environment, error) {
@@ -377,13 +378,15 @@ func (b *build) setup(ctx context.Context) (*relaycfg.Environment, error) {
 			containerfileName(b.req.Containerfile))
 	}
 
-	if err := b.buildWardenIO(); err != nil {
+	if err := b.stageExecutor(); err != nil {
+		return nil, err
+	}
+	// Before the relay's image, so that a development build outside its source
+	// tree, which cannot make the holder, fails with nothing downloaded or built.
+	if err := b.resolveSupportImages(); err != nil {
 		return nil, err
 	}
 	if err := b.resolveRelayImage(ctx); err != nil {
-		return nil, err
-	}
-	if err := b.resolveSupportImages(); err != nil {
 		return nil, err
 	}
 
@@ -701,25 +704,21 @@ func (b *build) pullImage(image string) error {
 	return nil
 }
 
-// buildWardenIO stages the executor: the release's warden-io next to the
-// warden binary, or cross-compiled from source for a development build.
-func (b *build) buildWardenIO() error {
+// guestFiles is warden-io as the driver embeds it; tests replace it.
+var guestFiles = guestfiles.WardenIO
+
+// stageExecutor writes the embedded warden-io into the work directory, for
+// copyExecutor.
+func (b *build) stageExecutor() error {
+	bin, err := guestFiles()
+	if err != nil {
+		return err
+	}
 	dest := b.executorStagePath()
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
-	if Version != "dev" {
-		exe, err := os.Executable()
-		if err == nil {
-			candidate := filepath.Join(
-				filepath.Dir(exe), "warden-io")
-			if data, err := os.ReadFile(
-				candidate); err == nil {
-				return os.WriteFile(dest, data, 0755)
-			}
-		}
-	}
-	return goBuildLinux(executorPackage, dest)
+	return os.WriteFile(dest, bin, 0o755)
 }
 
 // executorStagePath is warden-io, the one file the build container receives

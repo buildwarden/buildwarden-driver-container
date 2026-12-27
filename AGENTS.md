@@ -17,8 +17,8 @@ it imports at the commit `go.mod` pins. It moved here from
 |---|---|
 | What a user sees: the runtime and its selection, finch's VM, concurrent builds, the messages, building from source, `bug_url` | [`docs/guide.md`](docs/guide.md) |
 | How the driver works, as pseudocode | [`docs/how-it-works.md`](docs/how-it-works.md) |
-| The commands | `make build` (`dist/warden-driver-container`), `make warden` (`dist/warden` at the pin), `make driver-conformance`, `make build-link` (the build link's native cases), `make test`, `make lint`, `make tidy`, `make clean`; [`Makefile`](Makefile), and the guide's "Building from source" |
-| The code | [`internal/container`](internal/container) (the driver; its support images' Containerfiles under `images/`), [`cmd/warden-driver-container`](cmd/warden-driver-container) (its `main`, and the contract's static tier as a test), [`cmd/warden-pause`](cmd/warden-pause) (the namespace holder's program), [`tools/build-link`](tools/build-link) (`make build-link`, and the probe it gives each build) |
+| The commands | `make build` (`dist/warden-driver-container`, with its guest file embedded), `make test-assets` (what it embeds), `make warden` (`dist/warden` at the pin), `make driver-conformance`, `make build-link` (the build link's native cases), `make test`, `make lint`, `make tidy`, `make clean`; [`Makefile`](Makefile), and the guide's "Building from source" |
+| The code | [`internal/container`](internal/container) (the driver; its support images' Containerfiles under `images/`; in `guestfiles/` the `warden-io` it embeds, written there untracked by `make assets`, which `make build` runs, and found nowhere else), [`cmd/warden-driver-container`](cmd/warden-driver-container) (its `main`, and the contract's static tier as a test), [`cmd/warden-pause`](cmd/warden-pause) (the namespace holder's program), [`tools/build-link`](tools/build-link) (`make build-link`, and the probe it gives each build) |
 | The driver contract, the bootstrap model and the standards (GLOBAL-, UX-, TEST-, BOOT-, FLOW- rules), until they move here; the paths the code's comments name (`specs/`, `docs/development/`) are there | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden): `specs/driver-contract/v1.md`, `docs/development/` |
 | The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
 | How work is designed, queued, reviewed and merged | `LOOP.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow); this repository's profile is [`loop-profile.yaml`](loop-profile.yaml) |
@@ -31,7 +31,9 @@ it imports at the commit `go.mod` pins. It moved here from
 - Before pushing: `make lint` (and `GOOS=darwin make lint`, `GOOS=windows
   make lint` for the build-tagged files you touched) and `make test`. `make
   test` runs the contract's static tier against the driver, with a fake
-  runtime and with none; CI also runs the suite's lifecycle tier with Docker.
+  runtime and with none; CI also runs the suite's lifecycle tier with Docker,
+  the driver alone in a directory included, and `make test-assets` after
+  `make build`.
 - The kit pin is one commit of `buildwarden/buildwarden`, moved by one
   ordinary change: `go get github.com/buildwarden/buildwarden@<commit>`, then
   `make tidy`. `go.mod` names the executor, `warden` and
@@ -64,7 +66,8 @@ set-up: its two commands are its whole run. The cases are the item's
 design's "Tests"; every command, exit code and line of evidence is recorded.
 
 - **`macos-finch`**: finch with its VM running (the profile's check). The
-  driver's cases: `dist/warden driver list` and `doctor`; a default build
+  driver's cases: `dist/warden driver list` and `doctor`; the one-file cases,
+  below; a default build
   that fetches over HTTPS, its ledger verified and its `driver.json` naming
   the driver found beside warden; `warden shell` under `script(1)` and its
   exit codes; the relay's cases, below;
@@ -78,11 +81,39 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
   and `make test`, each exiting 0. It needs no container runtime.
 - **`container-any`**: the machine's own runtime, docker or podman (`.exe`
   names on Windows): `driver list` and `doctor`, a default build, the
-  relay's cases, below, the interruptions (on Windows, Ctrl-C and the driver or warden killed), and
+  one-file cases and the relay's cases, below, the interruptions (on Windows, Ctrl-C and the driver or warden killed), and
   `make driver-conformance` with that runtime and `--skip shell`.
 - **`linux-any`**: a Linux machine with docker and podman, each rootful and
   rootless: the `container-any` cases with each configuration it has, each
   run naming its configuration in the evidence.
+
+The one-file cases, on each host but `macos-any`, after a default build with
+`dist/`'s driver, which leaves the two helper images on the machine:
+
+1. The driver alone. Build it with the helper images named, as a release's is,
+   into an empty directory with no source tree above it, from the worktree,
+   where `<holder>` and `<netns>` are the `name:tag` of `warden-holder` and
+   `warden-netns` in the runtime's `image ls`:
+
+   ```sh
+   P=github.com/buildwarden/buildwarden-driver-container/internal/container
+   go build -tags guestfiles -ldflags "-X $P.holderImageRef=<holder> \
+     -X $P.netnsImageRef=<netns>" -o <dir>/ ./cmd/warden-driver-container
+   ```
+
+   Copy `dist/warden` into another such directory. With `<dir>` first on
+   `PATH`, and no `go` there: `driver list` names that copy, `doctor` ends
+   with `ok`, and a `FROM alpine:3.20` build passes with `warden inspect`. Its
+   `driver.json` names that copy, `<dir>` still holds one file, and no helper
+   image was built.
+2. The same build with a junk file `warden-io` beside the driver: it passes.
+3. `dist/`'s own driver, copied alone into an empty directory: a build is
+   refused, naming `./cmd/warden-pause` and the fix to use the source tree's
+   `dist/`, before the relay is asked for: only a release's driver, or one
+   built as in 1, runs alone.
+4. A driver made by plain `go build ./cmd/warden-driver-container`: `doctor`
+   and a build are refused with `this warden-driver-container was built
+   without its guest files` and its fix, and no container is made.
 
 The relay's cases, on each host but `macos-any`, each a build of a few steps
 unless it says otherwise:
@@ -110,8 +141,9 @@ unless it says otherwise:
 On each host but `macos-any`, a case run again with buildwarden's warden and driver at the
 pin gives the same outcome and messages, apart from paths, build IDs,
 digests, the bug address and the relay: the frozen copy runs the Go relay,
-builds it from source and reads none of the relay's three keys, so the
-relay's cases are not run with it. A case that cannot run (no runtime, a stopped
+builds it from source and reads none of the relay's three keys, and it
+compiles its `warden-io`, so the relay's and the one-file cases are not run
+with it. A case that cannot run (no runtime, a stopped
 VM the case does not start) gives the step back with the reason; the session
 changes nothing on the machine but the runtime's containers, networks and
 images that the cases make and `warden clean` removes.

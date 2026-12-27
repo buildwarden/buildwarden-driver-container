@@ -45,6 +45,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make build
+      - run: make test-assets
       - run: make test
 
   # make lint for each system, from Linux, as the loop's platform gate does.
@@ -109,6 +110,23 @@ jobs:
           make driver-conformance
           DRIVER_CONFORMANCE_FLAGS="--driver-arg=--runtime=docker
           --base-image alpine:3.20 --skip shell --skip exited"
+      # The driver alone in a directory, with no source tree above it, runs a
+      # build. Its helper images are named, as a release names them: here by
+      # the tags the steps above left.
+      - run: |
+          pkg=github.com/buildwarden/buildwarden-driver-container/internal/container
+          ref() { docker image ls --format '{{.Repository}}:{{.Tag}}' "$1" | grep .; }
+          holder=$(ref warden-holder)
+          netns=$(ref warden-netns)
+          dir=$(mktemp -d)
+          go build -tags guestfiles -o "$dir/" -ldflags \
+            "-X $pkg.holderImageRef=$holder -X $pkg.netnsImageRef=$netns" \
+            ./cmd/warden-driver-container
+          make driver-conformance DRIVER="$dir/warden-driver-container" \
+            DRIVER_CONFORMANCE_FLAGS="--smoke --driver-arg=--runtime=docker \
+            --base-image alpine:3.20 --skip shell --skip exited"
+          ls -A "$dir"
+          test "$(ls -A "$dir")" = warden-driver-container
 
   # The build link's cases (make build-link; docs/guide.md, "The build
   # link") with Docker, rootful, case 4's faults included; the evidence is

@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 
+	"github.com/buildwarden/buildwarden/driver"
 	"github.com/lesiw/ctrctl"
 )
 
@@ -34,12 +36,25 @@ var netnsContainerfile []byte
 func (b *build) resolveSupportImages() error {
 	var err error
 	if b.holderImage, err = supportImage(holderImageRef, b.buildHolderImage); err != nil {
-		return fmt.Errorf("holder image: %w", err)
+		return inContext("holder image", err)
 	}
 	if b.netnsImage, err = supportImage(netnsImageRef, b.buildNetnsImage); err != nil {
-		return fmt.Errorf("network isolation image: %w", err)
+		return inContext("network isolation image", err)
 	}
 	return nil
+}
+
+// inContext prefixes err with what was being made. warden is sent only a
+// FixableError's own message and fix (the kit's drivercmd.ErrorObject), so
+// one wrapped with %w would reach the user without the words that say what
+// failed. A FixableError inside err therefore comes back as one whose own
+// message is the whole chain, with its fix kept.
+func inContext(what string, err error) error {
+	var fixable *driver.FixableError
+	if errors.As(err, &fixable) {
+		return &driver.FixableError{Msg: what + ": " + err.Error(), Fix: fixable.Fix}
+	}
+	return fmt.Errorf("%s: %w", what, err)
 }
 
 func supportImage(ref string, build func() (string, error)) (string, error) {
@@ -122,9 +137,8 @@ func contentHash(parts ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// goBuildLinux cross-compiles a package for Linux on the host's architecture
-// (development builds), in the driver's source tree: one of this module's,
-// or one of the kit's at the version go.mod pins.
+// goBuildLinux cross-compiles a package of this module for Linux on the
+// host's architecture (development builds), in the driver's source tree.
 func goBuildLinux(pkg, out string) error {
 	root, err := sourceRoot()
 	if err != nil {

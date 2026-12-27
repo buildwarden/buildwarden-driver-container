@@ -9,13 +9,9 @@ import (
 	"github.com/buildwarden/buildwarden/driver"
 )
 
-// The packages a development build cross-compiles (goBuildLinux): the
-// executor is the kit's, at the version go.mod pins, and the holder's program
-// is this module's.
-const (
-	executorPackage = "github.com/buildwarden/buildwarden/cmd/warden-io"
-	holderPackage   = "./cmd/warden-pause"
-)
+// holderPackage is the holder's program, the one thing a development build
+// cross-compiles (goBuildLinux).
+const holderPackage = "./cmd/warden-pause"
 
 // moduleDecl is the line of go.mod that declares this module.
 const moduleDecl = "module github.com/buildwarden/buildwarden-driver-container"

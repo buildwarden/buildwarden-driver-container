@@ -24,7 +24,11 @@ starts.
   know. `make warden` builds one that matches ([Building from
   source](#building-from-source))
 
-No additional setup is needed beyond installing a container runtime.
+No additional setup is needed beyond installing a container runtime. The
+driver is one file: `warden-io`, which it puts into every build container, is
+embedded in it. A release's driver can be copied anywhere by itself; one
+built from source still needs its source tree for a helper image ([Building
+from source](#building-from-source)).
 
 Heavy builds (PyTorch, for example) need a larger runtime VM on macOS. For Finch,
 in `~/.finch/finch.yaml`:
@@ -608,35 +612,44 @@ In this repository (`EXE` is `.exe` on Windows):
 
 | Command | What it does |
 |---|---|
-| `make build` | `dist/warden-driver-container$(EXE)`, version `dev` |
+| `make build` | `make assets`, then `dist/warden-driver-container$(EXE)`, version `dev`, with that file embedded |
+| `make assets` | the driver's guest file: `warden-io` for Linux, from the BuildWarden version `go.mod` pins, in `internal/container/guestfiles/`, untracked |
+| `make test-assets` | checks what the driver embeds, after `make build` |
 | `make warden` | `dist/warden$(EXE)`, built without cgo from the BuildWarden version `go.mod` pins |
 | `make driver-conformance [DRIVER=...] [DRIVER_CONFORMANCE_FLAGS=...]` | builds `dist/driver-conformance$(EXE)` at the same pin and runs it against `DRIVER`, by default `dist/warden-driver-container$(EXE)`, its exit code passed on; with no flags it is the qualification tier |
 | `make build-link [RUNTIME=<finch\|docker\|podman>] [BUILD_LINK_OUT=<dir>]` | builds both and runs the [build link](#the-build-link)'s cases with the host's runtime (`RUNTIME`, else the one a build would use): one line per case, `<case> <what> : pass\|fail\|not run (<why>; <why it may be skipped>)`, the evidence under `BUILD_LINK_OUT` (default `dist/build-link/<UTC time>/`). A case not run passes only when the platform cannot run it by its nature (`4-engine` with finch, which has no remote engine; `1s` and `2s` on Windows, which has no `script(1)`) or `BUILD_LINK_ALLOW_SKIP` names it (case ids, separated by spaces or commas; one that names no case stops the run), as CI's job does for what its runner cannot run; a native host never sets it. Any other case not run fails, with its reason (no `script(1)` on Linux or macOS, no IPv6 for an IPv6 fault). It exits 0 when no case fails, and `make`'s 2 on any failure, its `Error <code>` line naming the program's code: 1 when a case failed, 2 when it could not start. It refuses to run with a `warden-driver-container` on `PATH` |
-| `make test`, `make lint`, `make tidy`, `make clean` | the tests, the linters, `go mod tidy`, and removing `dist/` |
+| `make test`, `make lint`, `make tidy`, `make clean` | the tests, the linters, `go mod tidy`, and removing `dist/` and the guest file |
 
 `warden` finds a driver on `PATH` first, then beside itself, so `make build`
 and `make warden` put a pair side by side that runs as a release would,
 unless another `warden-driver-container` is on `PATH`.
 
-No target sets a version: every build is `dev`. A `dev` driver builds from
-source, for Linux on the host's architecture, without cgo, the executor
-(`warden-io`) of the BuildWarden version `go.mod` pins and the namespace
-holder from `cmd/warden-pause`. The [relay](#the-relay) is a release's in
-every driver. It builds the two in the source
+The driver takes `warden-io` from itself and looks nowhere else: not beside
+itself, and not in a source tree. One built without it, by a plain `go build`,
+refuses every build and `doctor`:
+
+```
+[warden] ERROR: this warden-driver-container was built without its guest files
+  To fix: build it with 'make build' in buildwarden-driver-container, which embeds them
+```
+
+No target sets a version: every build is `dev`. The [relay](#the-relay) is a
+release's in every driver. The two helper images, the namespace holder and the
+network isolation sidecar, are images a release publishes and its driver names
+by digest. A driver built here names none, and makes both: from its embedded
+Containerfiles, tagged by content hash, with the holder's program compiled from
+`cmd/warden-pause`, for Linux on the host's architecture, without cgo. It
+compiles that in the source
 tree it was built from: the first directory above its own executable whose
 `go.mod` declares `module github.com/buildwarden/buildwarden-driver-container`.
 The working directory is never looked at, so a repository being built is
-never compiled. A `dev` driver outside such a tree fails before it builds
-anything, naming what it was building:
+never compiled. Such a driver outside its tree fails before it downloads or
+builds anything, naming what it was building:
 
 ```
-[warden] ERROR: building github.com/buildwarden/buildwarden/cmd/warden-io from source: /usr/local/bin/warden-driver-container (version dev) is not inside a buildwarden-driver-container source tree
+[warden] ERROR: holder image: building ./cmd/warden-pause from source: /usr/local/bin/warden-driver-container (version dev) is not inside a buildwarden-driver-container source tree
   To fix: run 'make build' in the container driver's source tree (buildwarden/buildwarden-driver-container) and use its dist/warden-driver-container
 ```
-
-With no holder or sidecar image set at build time (no release sets them
-here), the driver builds both from its embedded Containerfiles and tags them
-by content hash.
 
 The BuildWarden version is one commit, moved by one change:
 `go get github.com/buildwarden/buildwarden@<commit>`, then `make tidy`.
