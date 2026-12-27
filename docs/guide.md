@@ -130,13 +130,13 @@ The relay is a program of its own,
 [buildwarden/buildwarden-relay](https://github.com/buildwarden/buildwarden-relay),
 and the driver runs a release of it. With nothing set, that is the one this
 version of the driver pins,
-`https://github.com/buildwarden/buildwarden-relay/releases/download/v0.1.0-dev.2/`.
+`https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/`.
 The first build downloads its Linux binary for this machine's architecture
 and makes a small image of it, which holds the binary and nothing else:
 
 ```text
-[warden] Downloading relay 0.1.0-dev.2 from https://github.com/buildwarden/buildwarden-relay/releases/download/v0.1.0-dev.2/
-[warden] Building relay image: warden-relay-image:2ee0093c491dbf5cd2a3555aa2d664dd2a84fbd130fcc64630e3fb707cde5daf
+[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
+[warden] Building relay image: warden-relay-image:b667ff127ed41887db27f63dfa1e117fc6c189c9b165dd93f25cec0d7aaefc97
 ```
 
 Later builds use both again and print neither line; each still reads the
@@ -144,6 +144,11 @@ release's manifest, so it needs the source. The binary is kept in warden's
 cache directory, which `warden clean --cache` empties. The image is named by
 its content and kept by the runtime, like the driver's other images: `warden
 clean` leaves it, and the runtime's own `image rm` removes it.
+
+This release takes `[relay] trailing_download_timeout_seconds`, how long the
+relay waits, when a build completes, for downloads still running
+([Configuration](https://buildwarden.github.io/buildwarden/guide/configuration.html#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
+With an older one in `relay_source`, a build that sets it stops at the claim.
 
 ### Another release, a mirror, or your own relay
 
