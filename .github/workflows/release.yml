@@ -4,10 +4,10 @@ name: release
 # helper images for amd64 and arm64, then the drivers' one file for each host,
 # which names those images by digest. It runs the static checks on those exact
 # files, and builds with them and those exact images on Linux, makes each file's
-# registry entries, one for each of its three names, checks that the source of
-# everything in the network isolation image can still be had, pushes the images
-# to ghcr.io/buildwarden/holder and /netns under the release's own tag, and
-# publishes the files.
+# registry entries, one for each of its three names, fetches the source of
+# everything in the network isolation image, pushes the images to
+# ghcr.io/buildwarden/holder and /netns under the release's own tag, and
+# publishes the files, that source among them.
 # vX.Y.Z-dev.N and vX.Y.Z-rc.N, on program/componentization, are pre-releases;
 # vX.Y.Z, on main, is a release; any other tag fails before anything is built.
 # Anyone with write access can push a pre-release's tag, and so publish one; the
@@ -114,9 +114,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # Stops when a file of the source the release links cannot be had, or is
-      # another.
-      - run: tools/netns-image/fetch-sources.sh "$RUNNER_TEMP/sources"
+      # Stops when a file of the source the release links and attaches cannot be
+      # had, or is another. The directory's name is the archive's top folder,
+      # below.
+      - run: tools/netns-image/fetch-sources.sh "$RUNNER_TEMP/warden-driver-container-sources"
       # Each image is one index of the two architectures, in an OCI archive, with
       # the release's page as its address, where the offer of its source is.
       # Without buildx's attestations, the index holds the two images alone. The
@@ -171,19 +172,29 @@ jobs:
       # and the two images.
       - run: |
           go tool driver-release licenses -o third-party-licenses.txt \
-            -first tools/netns-image/source-offer.txt -add "$RUNNER_TEMP/sources/licenses" \
+            -first tools/netns-image/source-offer.txt -add "$RUNNER_TEMP/warden-driver-container-sources/licenses" \
             ./cmd/warden-driver-container ./cmd/warden-pause github.com/buildwarden/buildwarden/cmd/warden-io
           grep '^==== ' third-party-licenses.txt
+      # The source itself, for as long as the release is there. Not compressed:
+      # nearly all of it is compressed files.
+      - run: |
+          tar -C "$RUNNER_TEMP" -cf warden-driver-container-sources.tar \
+            warden-driver-container-sources
+          tar -tf warden-driver-container-sources.tar
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: images
           path: images
           if-no-files-found: error
           retention-days: 14
+      # Both go among the release's files as they are: assemble takes every
+      # artifact named build-*.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: build-licenses
-          path: third-party-licenses.txt
+          path: |
+            third-party-licenses.txt
+            warden-driver-container-sources.tar
           if-no-files-found: error
           retention-days: 14
 
@@ -473,7 +484,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: notes
-      # The files are exactly a release's 21, and each driver is the one its three
+      # The files are exactly a release's 22, and each driver is the one its three
       # entries name, in this release, by the digest the checks left there. Each
       # names the two images, which are the archives' here by their digests.
       - run: |
@@ -499,7 +510,7 @@ jobs:
               fi
             done
           done
-          echo third-party-licenses.txt >> ../expected
+          printf '%s\n' third-party-licenses.txt warden-driver-container-sources.tar >> ../expected
           if ! diff <(sort ../expected) <(find . -mindepth 1 -printf '%P\n' | sort); then
             echo "::error::the files are not exactly those of a release: see above"
             exit 1
