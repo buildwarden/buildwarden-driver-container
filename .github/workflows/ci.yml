@@ -112,10 +112,10 @@ jobs:
       - run: >-
           make driver-conformance
           DRIVER_CONFORMANCE_FLAGS="--smoke
-          --base-image docker.io/library/alpine:3.20 --skip shell --skip exited"
+          --base-image public.ecr.aws/docker/library/alpine:3.20 --skip shell --skip exited"
       - run: >-
           make driver-conformance
-          DRIVER_CONFORMANCE_FLAGS="--base-image docker.io/library/alpine:3.20
+          DRIVER_CONFORMANCE_FLAGS="--base-image public.ecr.aws/docker/library/alpine:3.20
           --skip shell --skip exited"
       # The driver alone in a directory, with no source tree above it, runs a
       # build. Its helper images are named, as a release names them: here by
@@ -131,7 +131,7 @@ jobs:
             ./cmd/warden-driver-container
           make driver-conformance DRIVER="$dir/warden-driver-$RUNTIME" \
             DRIVER_CONFORMANCE_FLAGS="--smoke \
-            --base-image docker.io/library/alpine:3.20 --skip shell --skip exited"
+            --base-image public.ecr.aws/docker/library/alpine:3.20 --skip shell --skip exited"
           ls -A "$dir"
           test "$(ls -A "$dir")" = "warden-driver-$RUNTIME"
 
@@ -184,7 +184,7 @@ jobs:
       - run: |
           set -o pipefail
           project=$(mktemp -d)
-          printf 'FROM docker.io/library/alpine:3.20\nRUN echo built > /built\n' > "$project/Dockerfile"
+          printf 'FROM public.ecr.aws/docker/library/alpine:3.20\nRUN echo built > /built\n' > "$project/Dockerfile"
           dist/warden build --guest container:linux --dockerfile "$project/Dockerfile" \
             -o "$project/out" "$project" 2>&1 | tee "$project/log"
           grep -F 'driver: podman for container:linux/' "$project/log"

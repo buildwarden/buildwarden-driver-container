@@ -321,7 +321,10 @@ func expect(got map[string]string, want map[string][]string) []string {
 	return problems
 }
 
-const base = "docker.io/library/alpine:3.20"
+// base is Docker Hub's own alpine, from Amazon's copy: each build pulls its
+// image again, and Docker Hub allows an address 100 anonymous pulls an hour,
+// which one round of the native cases uses up.
+const base = "public.ecr.aws/docker/library/alpine:3.20"
 
 // caseDoctor: doctor names the runtime and each part of the build link.
 func (r *run) caseDoctor() {
@@ -528,7 +531,7 @@ func (r *run) holdBuild(name string) (map[string]string, func(), error) {
 // case3: nothing of an earlier build is visible: one build writes markers,
 // the next build of the same base image, on the same block, finds none.
 func (r *run) case3() {
-	img := "docker.io/library/redis:7-alpine" // VOLUME /data
+	img := "public.ecr.aws/docker/library/redis:7-alpine" // VOLUME /data
 	w := r.build("3-writes", r.warden, nil, img, "write", "first")
 	l := r.build("3-looks", r.warden, nil, img, "look")
 	got := probeLines(l.out)
