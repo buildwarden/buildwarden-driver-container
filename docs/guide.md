@@ -346,8 +346,8 @@ stopped and Docker running, it picks `podman`, and the build stops with the erro
 [below](#a-runtime-that-is-not-installed-or-not-running). `warden driver which
 --guest container:linux` shows the choice and why. [How warden picks a
 driver](https://buildwarden.github.io/buildwarden/guide/drivers.html#how-warden-picks-a-driver)
-has the rest: `[driver] name` and `WARDEN_DRIVER`, and a preference list of your
-own.
+has the rest: `[runtime] driver` and `WARDEN_DRIVER`, and a preference list of
+your own.
 
 The runtime is run by its name, looked up on `PATH`, with the driver's own
 arguments, so whatever it needs beyond its name is set up outside `warden`:

@@ -216,6 +216,49 @@ func TestEngineCheckWaitsItsTimeout(t *testing.T) {
 	}
 }
 
+// Doctor's check waits engineTimeout, as the build's first call does: a runtime
+// slow to answer is not refused by doctor when a build accepts it, and one that
+// hangs, or is down, is blocked with what to do. finch with a VM is asked for its VM's
+// state, by a query and a wait of its own.
+func TestDoctorWaitsTheEngineTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, rt string
+		r        reply
+		timeout  time.Duration
+		msg, fix string // of the refusal; none where doctor passes
+	}{
+		{"slow podman within it", "podman", slow, loadedRunner, "", ""},
+		{"podman hangs past it", "podman", hangs, 200 * time.Millisecond,
+			"installed but not running", "podman machine start"},
+		{"podman's engine down", "podman", fails, loadedRunner,
+			"installed but not running", "podman machine start"},
+		{"slow finch within it", "finch", slow, loadedRunner, "", ""},
+		{"finch hangs past it", "finch", hangs, 200 * time.Millisecond,
+			"no answer within 0.2 s", "finch vm status"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withFinchVM(t, true)
+			newRuntimeTest(t, tc.rt)
+			installRuntime(t, tc.rt, tc.r)
+			shortTimeout(t, tc.timeout)
+			_, out, err := callContainer(t, tc.rt, drivercmd.CmdDoctor,
+				&drivercmd.Request{Contract: 1})
+			if tc.msg == "" {
+				want := "container runtime: " + tc.rt + "\n"
+				if out = withoutLinkLines(out); err != nil || out != want {
+					t.Fatalf("doctor = %v:\n%q; want %q, unblocked", err, out, want)
+				}
+				return
+			}
+			fe := asFixable(t, err)
+			if !strings.Contains(fe.Msg, tc.msg) || !strings.Contains(fe.Fix, tc.fix) {
+				t.Errorf("doctor = %q, fix %q; want %q and %q", fe.Msg, fe.Fix, tc.msg,
+					tc.fix)
+			}
+		})
+	}
+}
+
 // loadedRunner is a timeout for a reply a test needs in time: on a loaded
 // Windows runner a fake that answers at once has taken more than a second.
 // A reply ends the wait, so its length costs nothing.
