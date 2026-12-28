@@ -483,7 +483,8 @@ func (r *run) case2() {
 // teardown.
 func (r *run) holdBuild(name string) (map[string]string, func(), error) {
 	cf := filepath.Join(r.ctx, name+".Containerfile")
-	body := "FROM " + base() + "\nCOPY probe /probe\nRUN chmod 0755 /probe && /probe hold 600\n"
+	body := "FROM " + base() +
+		"\nCOPY probe /probe\nRUN chmod 0755 /probe && /probe hold 600\n"
 	if err := os.WriteFile(cf, []byte(body), 0o644); err != nil {
 		return nil, nil, err
 	}
@@ -578,7 +579,8 @@ func (r *run) noIPv6Network(fault string) string {
 		n); res.code != 0 {
 		return "the runtime makes no IPv6 network here"
 	}
-	res := r.command("4-ipv6-network", nil, r.rt, "run", "--rm", "--network", n, base(), "true")
+	res := r.command("4-ipv6-network", nil, r.rt, "run", "--rm", "--network", n,
+		base(), "true")
 	if res.code != 0 {
 		return "the runtime runs no container on an IPv6 network here"
 	}
@@ -594,7 +596,8 @@ func (r *run) case4() {
 			r.report(name, "a broken "+f.part+" refuses the build", nil, why)
 			continue
 		}
-		res := r.build(name, r.fault, []string{"WARDEN_BUILDLINK_FAULT=" + f.fault}, base(),
+		res := r.build(name, r.fault, []string{"WARDEN_BUILDLINK_FAULT=" + f.fault},
+			base(),
 			"info")
 		if strings.Contains(res.out, "this kernel has no IPv6") ||
 			strings.Contains(res.out, "no such sysctl: net.ipv6") {
