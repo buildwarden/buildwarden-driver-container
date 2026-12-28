@@ -1,10 +1,10 @@
 // Command build-link is make build-link: the container driver's proof of the
 // build link (DRV-83, cases 1 to 4; docs/guide.md, "The build link"), run
 // natively on a host with its runtime. It drives dist/warden with the
-// driver beside it, gives each build the probe (./probe) as a context file,
-// and judges what the probe prints. Case 4 runs a second pair, the driver
-// built with the tag buildlinkfault beside warden, under
-// dist/build-link-fault, one fault (WARDEN_BUILDLINK_FAULT) per build.
+// driver of the runtime -runtime names beside it, gives each build the probe
+// (./probe) as a context file, and judges what the probe prints. Case 4
+// runs a second pair, the driver built with the tag buildlinkfault beside
+// warden, under dist/build-link-fault, one fault (WARDEN_BUILDLINK_FAULT) per build.
 //
 // It prints one line per case, "<case id> <what> : pass|fail|not run (<why>;
 // <why it may be skipped>)", writes each case's commands, exit codes and
@@ -35,10 +35,13 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/buildwarden/buildwarden-driver-container/internal/container"
 )
 
 var (
-	rtFlag  = flag.String("runtime", "", "finch, podman or docker; empty is detection")
+	rtFlag = flag.String("runtime", "", "the driver to run, which is its runtime: "+
+		strings.Join(container.Names, ", "))
 	outFlag = flag.String("out", "", "the evidence directory "+
 		"(default dist/build-link/<UTC time>)")
 )
@@ -128,10 +131,16 @@ func allowed(v string) (map[string]bool, error) {
 	return m, nil
 }
 
-// setup checks that warden finds this tree's driver, builds the probe and
-// the fault driver, and finds the runtime the driver uses.
+// setup checks that a runtime is named and that warden finds this tree's
+// driver of it, and builds the probe and the fault driver.
 func setup() (*run, error) {
-	if p, err := exec.LookPath("warden-driver-container"); err == nil {
+	rt := *rtFlag
+	if !slices.Contains(container.Names, rt) {
+		return nil, fmt.Errorf("-runtime %q is none of %s: with make build-link, set "+
+			"RUNTIME", rt, strings.Join(container.Names, ", "))
+	}
+	name := "warden-driver-" + rt
+	if p, err := exec.LookPath(name); err == nil {
 		return nil, fmt.Errorf("%s is on PATH, and warden would run it: remove its "+
 			"directory from PATH", p)
 	}
@@ -144,10 +153,10 @@ func setup() (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{out: out, warden: filepath.Join("dist", "warden"+exe),
+	r := &run{out: out, rt: rt, warden: filepath.Join("dist", "warden"+exe),
 		fault: filepath.Join("dist", "build-link-fault", "warden"+exe),
 		ctx:   filepath.Join(out, "context"), goos: runtime.GOOS, allow: allow}
-	driver := filepath.Join("dist", "warden-driver-container"+exe)
+	driver := filepath.Join("dist", name+exe)
 	for _, f := range []string{r.warden, driver} {
 		if _, err := os.Stat(f); err != nil {
 			return nil, fmt.Errorf("%s: run make build and make warden first", f)
@@ -162,7 +171,7 @@ func setup() (*run, error) {
 	steps := [][]string{
 		{"go", "build", "-o", filepath.Join(r.ctx, "probe"), "./tools/build-link/probe"},
 		{"go", "build", "-tags", "guestfiles,buildlinkfault", "-o",
-			filepath.Join(filepath.Dir(r.fault), "warden-driver-container"+exe),
+			filepath.Join(filepath.Dir(r.fault), name+exe),
 			"./cmd/warden-driver-container"},
 	}
 	for i, s := range steps {
@@ -177,15 +186,6 @@ func setup() (*run, error) {
 	}
 	if err := copyFile(r.warden, r.fault); err != nil {
 		return nil, err
-	}
-	r.rt = *rtFlag
-	if r.rt == "" {
-		res := r.warden1("doctor", nil, "doctor")
-		m := regexp.MustCompile(`container runtime: (\w+)`).FindStringSubmatch(res.out)
-		if m == nil {
-			return nil, fmt.Errorf("warden doctor names no runtime:\n%s", res.out)
-		}
-		r.rt = m[1]
 	}
 	fmt.Fprintf(r.results, "runtime %s on %s/%s\n", r.rt, runtime.GOOS, runtime.GOARCH)
 	return r, nil
@@ -206,14 +206,8 @@ type result struct {
 }
 
 // driverArgs names the driver, as warden's own choice is a virtual machine where
-// one fits, and the runtime when -runtime did.
-func (r *run) driverArgs() []string {
-	args := []string{"--driver", "container"}
-	if *rtFlag != "" {
-		args = append(args, "--runtime", r.rt)
-	}
-	return args
-}
+// one fits, and otherwise the first runtime installed.
+func (r *run) driverArgs() []string { return []string{"--driver", r.rt} }
 
 // command runs bin with args and env added, records it under name in the
 // evidence, and returns its exit code and combined output.
@@ -243,7 +237,7 @@ func (r *run) record(name string, env, argv []string, b []byte, err error) resul
 	return res
 }
 
-// warden1 runs `warden <verb> <args> --driver container [--runtime]` with dist/warden.
+// warden1 runs `warden <verb> <args> --driver <runtime>` with dist/warden.
 func (r *run) warden1(verb string, args []string, name string) result {
 	return r.command(name, nil, r.warden, append(append([]string{verb}, r.driverArgs()...),
 		args...)...)

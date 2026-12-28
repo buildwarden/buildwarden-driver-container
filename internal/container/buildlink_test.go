@@ -248,10 +248,10 @@ func TestRemoteEngineRefusedByTheProbeAndDoctor(t *testing.T) {
 	log := dockerOnPath(t, dockerAnswers)
 	t.Setenv("DOCKER_HOST", "tcp://build.example:2376")
 	start := &driver.Start{Contract: 1, BuildID: "k3v9x2ab", Mode: driver.ModeBuild,
-		GuestOS: "linux", TempDir: t.TempDir(), Args: []string{"--runtime=docker"},
+		GuestOS: "linux", TempDir: t.TempDir(),
 		Probe: true}
 	var out bytes.Buffer
-	_, err := drivercmd.Call(context.Background(), Driver(), drivercmd.CmdRun,
+	_, err := drivercmd.Call(context.Background(), Driver("docker"), drivercmd.CmdRun,
 		&drivercmd.Request{Start: start,
 			Streams: drivercmd.Streams{Stderr: &out}}, nil)
 	wantLinkError(t, err, partEngine, "the docker engine is at tcp://build.example:2376",
@@ -260,8 +260,8 @@ func TestRemoteEngineRefusedByTheProbeAndDoctor(t *testing.T) {
 		strings.Contains(string(calls), "run") {
 		t.Errorf("the probe ran %q", calls)
 	}
-	res, dout, err := callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{Contract: 1,
-		Args: []string{"--runtime=docker"}})
+	res, dout, err := callContainer(t, "docker", drivercmd.CmdDoctor,
+		&drivercmd.Request{Contract: 1})
 	wantLinkError(t, err, partEngine, "tcp://build.example:2376", "unset DOCKER_HOST")
 	if res != nil && !res.Blocked && strings.Contains(dout, "ok") {
 		t.Errorf("doctor = %+v, %q; want blocked", res, dout)
@@ -269,8 +269,8 @@ func TestRemoteEngineRefusedByTheProbeAndDoctor(t *testing.T) {
 	// A remote engine that does not answer is refused as remote, not
 	// reported as a runtime that is not running: its version is not asked.
 	log = dockerOnPath(t, `"version --format") exit 1 ;;`)
-	_, _, err = callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{Contract: 1,
-		Args: []string{"--runtime=docker"}})
+	_, _, err = callContainer(t, "docker", drivercmd.CmdDoctor,
+		&drivercmd.Request{Contract: 1})
 	wantLinkError(t, err, partEngine, "tcp://build.example:2376", "unset DOCKER_HOST")
 	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "version") {
 		t.Errorf("doctor asked a remote engine %q", calls)

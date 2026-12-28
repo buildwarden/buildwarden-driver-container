@@ -15,7 +15,7 @@ import (
 func relayOf(t *testing.T, r *runtimeTest, body string) (relayChoice, error) {
 	t.Helper()
 	r.configure(body)
-	set, err := drivercmd.ResolveRelay("container", Settings,
+	set, err := drivercmd.ResolveRelay(r.name, settings(r.name),
 		drivercmd.RelayKeys{Compatible: []string{relayEntry}}, drivercmd.CmdRun, nil,
 		r.file, os.Environ())
 	if err != nil {
@@ -29,7 +29,7 @@ func relayOf(t *testing.T, r *runtimeTest, body string) (relayChoice, error) {
 // keys replaces its own default and no other, the driver's table before
 // [driver].
 func TestRelaySettings(t *testing.T) {
-	r := newRuntimeTest(t)
+	r := newRuntimeTest(t, "docker")
 	got, err := relayOf(t, r, "")
 	if err != nil {
 		t.Fatal(err)
@@ -41,13 +41,13 @@ func TestRelaySettings(t *testing.T) {
 		t.Errorf("nothing set: %+v", got)
 	}
 	got, err = relayOf(t, r, "[driver]\nrelay_source = \"https://other.example/\"\n"+
-		"relay_verify = \"manifest\"\n[driver.container]\nrelay_source = \"/srv/relay\"\n"+
+		"relay_verify = \"manifest\"\n[driver.docker]\nrelay_source = \"/srv/relay\"\n"+
 		"relay_shapes = [\"binary:linux/native\"]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.source != "/srv/relay" ||
-		got.where() != r.inFile("[driver.container] relay_source") ||
+		got.where() != r.inFile("[driver.docker] relay_source") ||
 		got.shapes.Where != "in "+r.file || got.check.Kind != relaysource.CheckManifest ||
 		got.check.Asked != "relay_verify = manifest in "+r.file {
 		t.Errorf("the keys set: %+v", got)
@@ -66,19 +66,18 @@ func TestRelayImageBesideReleaseKeys(t *testing.T) {
 		"relay_verify": {`"manifest"`, `"none"`},
 	}
 	images := []struct{ table, label string }{
-		{"driver.container", "[driver.container] relay_image"},
-		{"runtime", "[runtime] relay_image"},
+		{"driver.docker", "[driver.docker] relay_image"},
 		{"", "WARDEN_RELAY_IMAGE"},
 	}
 	for key, values := range keys {
 		for _, value := range values {
-			for _, table := range []string{"driver", "driver.container"} {
+			for _, table := range []string{"driver", "driver.docker"} {
 				for _, img := range images {
 					for _, cmd := range runtimeCommands[:2] {
 						name := img.label + " with [" + table + "] " + key + " = " +
 							value + ", " + cmd.name
 						t.Run(name, func(t *testing.T) {
-							r := newRuntimeTest(t)
+							r := newRuntimeTest(t, "docker")
 							body := "[" + table + "]\n" + key + " = " + value + "\n"
 							switch img.table {
 							case "":
@@ -86,7 +85,7 @@ func TestRelayImageBesideReleaseKeys(t *testing.T) {
 							case table: // one table, both keys
 								body += "relay_image = \"" + image + "\"\n"
 							default:
-								body += relayImageFile(img.table, image)
+								body += relayImageFile("docker", image)
 							}
 							r.configure(body)
 							where := img.label
@@ -112,13 +111,10 @@ func TestRelayImageDev(t *testing.T) {
 	const fix = "remove it to use the released relay, or set relay_source to a relay " +
 		"binary you built"
 	for _, cmd := range runtimeCommands[:2] {
-		for _, table := range []string{"driver.container", "runtime"} {
-			r := newRuntimeTest(t)
-			r.configure(relayImageFile(table, "dev"))
-			wantFixable(t, cmd.call(r), r.inFile("["+table+"] relay_image")+
-				" is \"dev\": the driver no longer builds a relay from source", fix)
-		}
-		r := newRuntimeTest(t)
+		r := newRuntimeTest(t, "docker")
+		r.configure(relayImageFile("docker", "dev"))
+		wantFixable(t, cmd.call(r), r.inFile("[driver.docker] relay_image")+
+			" is \"dev\": the driver no longer builds a relay from source", fix)
 		t.Setenv("WARDEN_RELAY_IMAGE", "dev")
 		wantFixable(t, cmd.call(r), "WARDEN_RELAY_IMAGE is \"dev\": the driver no longer "+
 			"builds a relay from source", fix)
@@ -133,7 +129,7 @@ func TestRelaySourceNotReadByTheProbe(t *testing.T) {
 		t.Skip("the fake runtime is a POSIX shell script")
 	}
 	for _, cmd := range runtimeCommands[:2] {
-		r := newRuntimeTest(t)
+		r := newRuntimeTest(t, "docker")
 		dockerOnPath(t, dockerAnswers)
 		r.configure("[driver]\nrelay_source = \"/no/such/relay\"\n")
 		if err := cmd.call(r); err != nil {
@@ -145,7 +141,7 @@ func TestRelaySourceNotReadByTheProbe(t *testing.T) {
 // describe lists the three keys, their defaults in their help, and the one
 // entry the driver runs (DRV-71, DRV-72).
 func TestDescribeRelay(t *testing.T) {
-	d, err := Driver().Description()
+	d, err := Driver("docker").Description()
 	if err != nil {
 		t.Fatal(err)
 	}

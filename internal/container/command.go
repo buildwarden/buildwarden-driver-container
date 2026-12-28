@@ -19,69 +19,59 @@ import (
 // BugURL is where the driver's defects are reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-container/issues/new"
 
-// Driver is the container driver as the kit runs it
-// (specs/driver-contract/v1.md): cmd/warden-driver-container's main is
-// drivercmd.Main(container.Driver()).
-func Driver() *drivercmd.Driver {
+// requirements is the page that says how to get a driver's runtime.
+const requirements = "https://github.com/buildwarden/buildwarden-driver-container/blob/" +
+	"main/docs/guide.md#requirements"
+
+// Driver is the driver name, one of Names, as the kit runs it
+// (specs/driver-contract/v1.md): cmd/warden-driver-container's main gives it to
+// drivercmd.MainOf.
+func Driver(name string) *drivercmd.Driver {
+	rt := onRuntime(name)
 	return &drivercmd.Driver{
-		Describe: drivercmd.Describe{Name: "container", Version: Version,
+		Describe: drivercmd.Describe{Name: name, Version: Version,
 			Vendor: "buildwarden", BugURL: BugURL,
-			// No External: it lists programs that are all needed, and this
-			// driver takes any one of finch, podman and docker.
 			Guests: []string{"container:linux/" + runtime.GOARCH},
+			External: &drivercmd.External{Executables: []string{name},
+				Instructions: requirements},
 			Capabilities: drivercmd.Capabilities{Shell: true, Keep: "none",
 				Exited:         true,
 				ReservedRanges: []string{driver.ContainerBaseCIDR},
 				RelayShapes:    []string{relayEntry}},
-			Settings: Settings},
-		Preflight: preflight,
-		Run:       run,
-		Reap:      reap,
-		Doctor:    doctor,
-		Clean:     clean,
-		Attach:    attach,
+			Settings: settings(name)},
+		Preflight: rt.preflight,
+		Run:       rt.run,
+		Reap:      rt.reap,
+		Doctor:    rt.doctor,
+		Clean:     rt.clean,
+		Attach:    rt.attach,
 	}
 }
 
-// state is the driver's state file: the runtime the build runs on, which
-// reap and attach use whatever their own settings say (DRV-61, DRV-C10).
-type state struct {
-	Runtime string `json:"runtime"`
-}
+// onRuntime is a driver's commands on its container runtime, which is its name.
+// reap and attach need no more than the build's ID and that name, so the driver
+// writes no state file (DRV-61).
+type onRuntime string
 
-// preflight is the probe of run: it refuses a driver without its guest files
-// and relay settings that cannot be used (buildRunner), and resolves the
-// runtime (the setting, else detection), refusing one that is not supported
-// or not installed, or a detected one that does not answer, or whose engine is not on this machine
-// (the build link's engine), before anything is created (Behaviour 20). A
-// named runtime's engine is not asked here; the build's first engine call is
+// preflight is the probe of run: it refuses a driver without its guest files,
+// relay settings that cannot be used, and a runtime that is not installed or
+// whose engine is not on this machine (the build link's engine), before anything
+// is created. The engine is not asked here; the build's first engine call is
 // (checkEngine).
-func preflight(_ context.Context, start *driver.Start) error {
-	d, err := checkedRunner(start.Settings)
-	if err != nil {
+func (rt onRuntime) preflight(_ context.Context, start *driver.Start) error {
+	if _, err := rt.runner(start.Settings); err != nil {
 		return err
 	}
-	_, err = checkEngineLink(d.runtime)
+	if err := checkInstalled(string(rt)); err != nil {
+		return err
+	}
+	_, err := checkEngineLink(string(rt))
 	return err
 }
 
-// checkedRunner is buildRunner with the runtime set names, when it names
-// one, checked as installed: the probe's checks.
-func checkedRunner(set driver.Settings) (*runner, error) {
-	d, err := buildRunner(set)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkNamedRuntime(d.runtime, set); err != nil {
-		return nil, err
-	}
-	return d, nil
-}
-
-// buildRunner checks that the driver has its guest files, without which it
-// builds nothing, and set's relay settings, and resolves its runtime, as a
-// build does (resolveBuildRuntime).
-func buildRunner(set driver.Settings) (*runner, error) {
+// runner checks that the driver has its guest files, without which it builds
+// nothing, and set's relay settings.
+func (rt onRuntime) runner(set driver.Settings) (*runner, error) {
 	if _, err := guestFiles(); err != nil {
 		return nil, err
 	}
@@ -89,33 +79,22 @@ func buildRunner(set driver.Settings) (*runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	rt, startVM, err := resolveBuildRuntime(set)
-	if err != nil {
-		return nil, err
-	}
-	return &runner{runtime: rt, relay: relay, startFinchVM: startVM}, nil
+	return &runner{runtime: string(rt), relay: relay}, nil
 }
 
-// run is the build: the runtime resolved once more, as after a probe, and
-// written to the state file before anything is created; its engine refused
-// unless it is on this machine (checkEngineLink); then a named runtime's
-// engine is asked, or a detected finch's stopped VM started, the build's
-// first engine call (checkEngine).
-func run(ctx context.Context, start *driver.Start, host driver.Host) ([]string, error) {
-	d, err := buildRunner(start.Settings)
+// run is the build: the runtime's engine refused unless it is on this machine
+// (checkEngineLink), then asked, or finch's stopped VM started, the build's first
+// engine call (checkEngine).
+func (rt onRuntime) run(ctx context.Context, start *driver.Start,
+	host driver.Host) ([]string, error) {
+	d, err := rt.runner(start.Settings)
 	if err != nil {
 		return nil, err
-	}
-	if start.StateFile != "" {
-		err := drivercmd.SaveState(start.StateFile, state{Runtime: d.runtime})
-		if err != nil {
-			return nil, err
-		}
 	}
 	if _, err := checkEngineLink(d.runtime); err != nil {
 		return nil, err
 	}
-	if err := checkEngine(ctx, d.runtime, start.Settings, d.startFinchVM); err != nil {
+	if err := checkEngine(ctx, d.runtime, start.Settings); err != nil {
 		return nil, err
 	}
 	req := &driver.BuildRequest{ContextDir: start.ContextDir,
@@ -124,46 +103,39 @@ func run(ctx context.Context, start *driver.Start, host driver.Host) ([]string, 
 	return d.Run(ctx, req, start, host)
 }
 
-// checkEngine is the build's first engine call on the runtime rt that set
-// names, or on a detected finch whose start is pending (startVM): its
-// check, given doctor's time. For docker, podman and Linux finch that is
-// the version query, and one that fails is the error a28 gives, with the
-// start hint and a pointer to warden doctor; for finch with a VM it is
-// checkFinchVM. The output directory warden made is left after an error,
-// as after any failed build. Another detected runtime has just answered
-// detection's query, and is not asked again.
-func checkEngine(ctx context.Context, rt string, set driver.Settings, startVM bool) error {
-	if v, _ := set.String("runtime"); v == "" && !startVM {
-		return nil
-	}
+// checkEngine is the build's first engine call on the runtime rt: its check,
+// within engineTimeout. For docker, podman and Linux finch that is the version
+// query; for finch with a VM it is checkFinchVM. One that fails is an error that
+// says how to start the runtime, and no other runtime is taken in its place. The
+// output directory warden made is left after an error, as after any failed build.
+func checkEngine(ctx context.Context, rt string, set driver.Settings) error {
 	if checksVMStatus(rt) {
 		return checkFinchVM(ctx, set)
 	}
-	if runtimeAnswers(rt, doctorTimeout) {
+	if runtimeAnswers(rt, engineTimeout) {
 		return nil
 	}
-	return driver.Fixable(runtimeStartHint(rt)+"; warden doctor checks it",
-		"container runtime %s is installed but not running (`%s` failed)",
-		rt, versionCommand(rt))
+	return notRunning(rt, orAnother+doctorChecks(rt))
 }
 
-// checkFinchVM asks finch its VM's state, with doctorTimeout, and starts a
-// stopped VM when start_finch_vm is true (Decision 4). A stopped VM with
-// the setting false, and a VM that does not exist or whose state is not
-// known, are never started: the build fails with Decision 5's error.
+// checkFinchVM asks finch its VM's state, within engineTimeout, and starts a
+// stopped VM when start_vm is true. A stopped VM with the setting false, and a VM
+// that does not exist or whose state is not known, are never started: the build
+// fails with finchVMError.
 func checkFinchVM(ctx context.Context, set driver.Settings) error {
-	vm := finchVMState(doctorTimeout)
-	switch {
-	case vm.state == vmRunning:
+	vm := finchVMState(engineTimeout)
+	where := ""
+	switch vm.state {
+	case vmRunning:
 		return nil
-	case vm.state != vmStopped:
-		return finchVMError(vm, "")
+	case vmStopped:
+		start, from := startFinchVM(set)
+		if start {
+			return startFinchVMNow(ctx, buildStderr, from)
+		}
+		where = from
 	}
-	start, where := startFinchVM(set)
-	if !start {
-		return finchVMError(vm, where)
-	}
-	return startFinchVMNow(ctx, buildStderr, where)
+	return finchVMError(vm, where, orAnother+doctorChecks("finch"))
 }
 
 // buildStderr is the driver's standard error in run, which warden shows;
@@ -179,7 +151,7 @@ var buildStderr io.Writer = os.Stderr
 // VM is left running after the build, as a start by hand leaves it.
 func startFinchVMNow(ctx context.Context, w io.Writer, where string) error {
 	fmt.Fprintf(w, "[warden] finch's VM is stopped; starting it (finch vm start), "+
-		"as [driver.container] start_finch_vm is true (%s)\n", where)
+		"as [driver.finch] start_vm is true (%s)\n", where)
 	cmd := exec.CommandContext(ctx, "finch", "vm", "start")
 	cmd.Stdout, cmd.Stderr = w, w
 	// As in runtimeAnswers: limactl can outlive finch and hold the output.
@@ -187,48 +159,23 @@ func startFinchVMNow(ctx context.Context, w io.Writer, where string) error {
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return finchVMDidNotStart(" " + err.Error())
 	}
-	if vm := finchVMState(doctorTimeout); vm.state != vmRunning {
+	if vm := finchVMState(engineTimeout); vm.state != vmRunning {
 		return finchVMDidNotStart(", then `finch vm status`: " + vmStateWord(vm))
 	}
 	return nil
 }
 
-// stateRuntime is the runtime of a build: the one its state file names,
-// checked again as any other value is, else the one set resolves to. set is
-// read only when there is no state file (DRV-C10).
-func stateRuntime(stateFile string, set driver.Settings) (string, error) {
-	var st state
-	found, err := drivercmd.LoadState(stateFile, &st)
-	if err != nil {
-		return "", err
-	}
-	if !found {
-		return resolveRuntime(set)
-	}
-	if rt, ok := supportedRuntime(st.Runtime); ok {
-		return rt, nil
-	}
-	return "", driver.Fixable("remove the file; warden clean then reaps the build "+
-		"with the runtime its settings name",
-		"the state file %s names the runtime %q; the container driver supports %s",
-		stateFile, st.Runtime, runtimeNames("and"))
-}
-
 // reap removes what build req.BuildID left: its containers, network and work
 // directories. A runtime that does not answer is an
 // error, never nothing to remove (DRV-24); finch's VM is not started.
-func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
-	rt, err := stateRuntime(req.StateFile, req.Settings)
-	if err != nil {
-		return 0, err
-	}
-	useRuntime(rt)
+func (rt onRuntime) reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
+	useRuntime(string(rt))
 	w := stderrOf(req.Streams)
 	removed, err := removeResources(w, func(id string) bool {
 		return id == req.BuildID
 	})
 	if err != nil {
-		return removed, notAnswering(rt, rt)
+		return removed, notRunning(string(rt), "")
 	}
 	n, err := removeWorkDirs(w, req.TempDir, func(id string) bool {
 		return id == req.BuildID
@@ -238,28 +185,22 @@ func reap(_ context.Context, req *drivercmd.ReapRequest) (int, error) {
 
 // doctor checks what a build checks before it creates anything: the driver's
 // own guest files, the relay's settings, with nothing downloaded, and the
-// runtime, which it names (DRV-25). It resolves the runtime as the build
-// does, so the two choose the same one, and is the health check of it
-// (doctorRuntime): a named runtime must answer its check within
-// doctorTimeout, and one that does not blocks it with the
-// fixable error and the start hint (a28). It never starts finch's VM: a
-// stopped one that a build would start (start_finch_vm true) is reported
-// on a line under the runtime's, and does not block (Decision 6, a8). Then
+// runtime, which it names (DRV-25), and whose health check it is
+// (doctorRuntime). It never starts finch's VM: a
+// stopped one that a build would start (start_vm true) is reported
+// on a line under the runtime's, and does not block. Then
 // the build link: an engine not on this machine blocks it; otherwise each
 // part has its line (doctorLinkLines). warden prints ok after it when
 // nothing blocks.
-func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
-	if _, err := guestFiles(); err != nil {
+func (rt onRuntime) doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
+	if _, err := rt.runner(req.Settings); err != nil {
 		return false, err
 	}
-	if _, err := relaySettings(req.Settings); err != nil {
-		return false, err
-	}
-	rt, note, err := doctorRuntime(req.Settings)
+	note, err := doctorRuntime(string(rt), req.Settings)
 	if err != nil {
 		return false, err
 	}
-	e, err := checkEngineLink(rt)
+	e, err := checkEngineLink(string(rt))
 	if err != nil {
 		return false, err
 	}
@@ -272,15 +213,11 @@ func doctor(_ context.Context, req *drivercmd.DoctorRequest) (bool, error) {
 	return false, nil
 }
 
-// clean removes the containers and networks of every build that is neither
-// in keep_ids nor waited on by a live driver's waiter (DRV-27). It detects as
-// resolveRuntime does, and never starts finch's VM.
-func clean(_ context.Context, req *drivercmd.CleanRequest) (int, error) {
-	rt, err := resolveRuntime(req.Settings)
-	if err != nil {
-		return 0, err
-	}
-	useRuntime(rt)
+// clean removes, on the driver's runtime alone, the containers and networks of
+// every build that is neither in keep_ids nor waited on by a live driver's waiter
+// (DRV-27). It never starts finch's VM.
+func (rt onRuntime) clean(_ context.Context, req *drivercmd.CleanRequest) (int, error) {
+	useRuntime(string(rt))
 	live := liveProcessBuilds()
 	if live == nil {
 		live = map[string]bool{}
@@ -291,7 +228,7 @@ func clean(_ context.Context, req *drivercmd.CleanRequest) (int, error) {
 	dead := func(id string) bool { return !live[id] }
 	removed, err := removeResources(stderrOf(req.Streams), dead)
 	if err != nil {
-		return removed, notAnswering(rt, rt)
+		return removed, notRunning(string(rt), "")
 	}
 	// And their work directories, as reap removes a build's (DRV-27). One
 	// that cannot be removed, such as another user's in a shared temporary
@@ -304,14 +241,10 @@ func clean(_ context.Context, req *drivercmd.CleanRequest) (int, error) {
 	return removed + n, nil
 }
 
-// attach enters the held build of req.BuildID on the runtime its state file
-// names (DRV-28); finch's VM is not started.
-func attach(_ context.Context, req *drivercmd.AttachRequest) (int, error) {
-	rt, err := stateRuntime(req.StateFile, req.Settings)
-	if err != nil {
-		return 0, err
-	}
-	return (&runner{runtime: rt}).Attach(req.BuildID, stdinOf(req.Streams),
+// attach enters the held build of req.BuildID (DRV-28); finch's VM is not
+// started.
+func (rt onRuntime) attach(_ context.Context, req *drivercmd.AttachRequest) (int, error) {
+	return (&runner{runtime: string(rt)}).Attach(req.BuildID, stdinOf(req.Streams),
 		stdoutOf(req.Streams), stderrOf(req.Streams))
 }
 

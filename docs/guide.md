@@ -1,33 +1,45 @@
-# The container driver
+# The container drivers
 
-The container driver, `warden-driver-container`, is the driver `warden` runs
-by default. This guide is its part of BuildWarden's
+`finch`, `podman` and `docker` are BuildWarden's container drivers: one driver
+for each container runtime. They are one program, and a file of it is the driver
+it is named for: `warden-driver-finch`, `warden-driver-podman` or
+`warden-driver-docker`. This guide is their part of BuildWarden's
 [documentation](https://buildwarden.github.io/buildwarden/), which has the
 rest: installing `warden`, the configuration file, the CLI and the other
 drivers. [How it works](how-it-works.md) has the driver's flow as pseudocode.
 
-`--driver container` (default)
+`--driver finch`, `--driver podman` or `--driver docker`
 
-The container driver runs builds in an unprivileged OCI container on a
+A container driver runs builds in an unprivileged OCI container on a
 network of its own. The relay runs as a sidecar container, and a privileged
 init container applies the rules of the build's and the relay's network
 namespaces. Each build checks its [build link](#the-build-link) before it
 starts.
 
+The releases of BuildWarden still have an older container driver,
+`warden-driver-container`, from before it became these three. This guide calls it
+the old copy. `--driver container` runs it, with its own settings, and `warden`
+never picks it by itself. This guide is not about it, except where it says so.
+
 ## Requirements
 
-- Finch, Podman, or Docker
+- The container runtime the driver is named for, installed and on `PATH`:
+  - `finch`: [Finch](https://github.com/runfinch/finch), `brew install --cask
+    finch && finch vm init` on macOS
+  - `podman`: [Podman](https://podman.io/), with a machine on macOS and Windows:
+    `podman machine init`
+  - `docker`: [Docker](https://docs.docker.com/get-docker/)
 - Works on: macOS, Linux, Windows — any platform with a container runtime
 - Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
-- `warden` later than 0.7.0-dev.9: that one and any older one refuse the
-  driver, whose `describe` leaves out a capability they require. `make warden` builds one that matches ([Building from
-  source](#building-from-source))
+- `warden` later than 0.7.0-dev.10: that one and any older one do not pick these
+  drivers by themselves, and do not know their old settings. `make warden` builds
+  one that matches ([Building from source](#building-from-source))
 
-No additional setup is needed beyond installing a container runtime. The
+No additional setup is needed beyond the container runtime. The
 driver is one file: `warden-io`, which it puts into every build container, is
-embedded in it. A release's driver can be copied anywhere by itself; one
-built from source still needs its source tree for a helper image ([Building
-from source](#building-from-source)).
+embedded in it. A release's driver can be copied anywhere by itself, under its own
+name; one built from source still needs its source tree for a helper image
+([Building from source](#building-from-source)).
 
 Heavy builds (PyTorch, for example) need a larger runtime VM on macOS. For Finch,
 in `~/.finch/finch.yaml`:
@@ -37,83 +49,6 @@ cpus: 6
 memory: 16GiB
 datadisk: 150GiB
 ```
-
-## Choosing the runtime
-
-With no runtime named, `warden` uses the first of `finch`, `podman` and
-`docker` that answers within 3 seconds. When both `docker` and `podman` are
-installed and running, `podman` is chosen; earlier releases chose `docker`.
-To use another runtime, such as `docker`, name it with `--runtime`,
-`WARDEN_CTR_CLI` or `[driver.container] cli` (old name `[runtime] cli`,
-read until 1.0):
-
-```sh
-warden build --driver container --runtime podman --dockerfile Dockerfile
-```
-
-```toml
-[driver.container]
-cli = "podman"
-```
-
-The value is one of those three names and nothing else: not a path, and not
-another program. `warden` runs the runtime by that name, looked up on
-`PATH`, with its own arguments, so whatever a runtime needs beyond its name
-is set up outside `warden`:
-
-- A runtime installed outside `PATH`: add its directory to `PATH`.
-- A context or connection other than the default: set the runtime's own
-  variables (`DOCKER_CONTEXT`, `DOCKER_HOST`, `CONTAINER_CONNECTION`,
-  `CONTAINER_HOST`) in the environment `warden` runs in. The runtime
-  inherits them. They must select an engine on this machine: a remote one
-  is refused ([The build link](#the-build-link)).
-
-Any other value in effect stops `build`, `shell`, `doctor` and `clean`
-before anything is run, with an error that says where the value is set and
-what to change. A project's `warden.toml` can choose among the three, and
-`--runtime` or `WARDEN_CTR_CLI` replaces its choice with yours.
-
-A runtime you name is used, or the command stops: one that is not on
-`PATH` stops `build` and `shell` before any output directory exists. One
-whose VM or daemon is stopped fails `build` and `shell` at their first call
-to the runtime, its version query, with an error that says to start it and
-to check with `warden doctor`; the output directory is left, as after any
-failed build. `doctor` asks the runtime for its engine's version, waiting
-up to 10 seconds, and is blocked by either. `warden` does not fall back to
-detection, so start the runtime or name another.
-
-With no runtime named, `doctor` detects it as a build does and reports the
-runtime a build would use. When none answers within 3 seconds, it asks each
-installed runtime again with up to 10 seconds; one that answers then is
-running but too slow for detection, and `doctor` is blocked with the fix to
-name it.
-
-finch on macOS and Windows runs in a VM, and is checked with `finch vm
-status`, which never starts it (`finch version` would). A build whose
-runtime is finch starts its stopped VM itself, at its first call to finch,
-printing a line that says so and finch's own output, unless
-`[driver.container] start_finch_vm = false`; then the build fails there
-with the fix to start it, naming the setting:
-
-```toml
-[driver.container]
-start_finch_vm = false   # never start finch's VM; the default is true
-```
-
-With no runtime named, a runtime that is already up is chosen over starting
-finch: a stopped finch is the runtime only when podman and docker are not
-up. `doctor` reports a stopped VM without starting it: with the setting
-true it names finch, prints the line that says a build starts it, and is
-not blocked; with the setting false it is blocked. finch on Linux has no
-VM, keeps its version query, and ignores the key. [finch's
-VM](#finchs-vm) has the messages.
-
-The setting belongs to the container driver. A build with a VM driver does
-not read it, so one `warden.toml` can hold `cli` beside the VM drivers'
-settings. `warden clean` is the exception: under `qemu` and `vz` it also
-removes leftover containers, and checks the setting there.
-[The container runtime](#the-container-runtime) has the
-precedence, the commands that check the value and the error.
 
 ## How It Works
 
@@ -156,11 +91,12 @@ With an older one in `relay_source`, a build that sets it stops at the claim.
 
 ### Another release, a mirror, or your own relay
 
-The three common keys, in `[driver.container]` or in `[driver]`, say where
+The three common keys, in the driver's own table, such as
+`[driver.podman]`, or in `[driver]`, say where
 the release comes from, what is taken of it and what is checked:
 
 ```toml
-[driver.container]
+[driver.podman]
 relay_source = "https://mirror.example/relay/v0.4.0/"
 relay_verify = "manifest"
 ```
@@ -182,19 +118,19 @@ A relay you built yourself is a source like any other. It is the Linux
 binary, on macOS and Windows too:
 
 ```toml
-[driver.container]
+[driver.podman]
 relay_source = "/home/ana/relay_linux_amd64"
 ```
 
 ### Naming an image
 
-`[driver.container] relay_image` (old name `[runtime] relay_image`), or
-`WARDEN_RELAY_IMAGE`, which replaces it, names an image to run in place of a
+`relay_image` in the driver's own table, or `WARDEN_RELAY_IMAGE`, which replaces
+it for whichever of the three drivers runs, names an image to run in place of a
 release. (`WARDEN_IMAGE`, which was that variable, now names the image a build's
 script runs in.)
 
 ```toml
-[driver.container]
+[driver.podman]
 relay_image = "registry.example/relay:v1"
 ```
 
@@ -375,9 +311,10 @@ Run a script in an image, with no Dockerfile:
 warden build --guest container:linux --script build.sh --image alpine:3.21
 ```
 
-Name it once, in `warden.toml`, for `warden build --guest container:linux`:
+Name it once, in `warden.toml`, for every build with the `podman` driver (or as
+`[build.guest.linux]`, for every Linux guest):
 ```toml
-[build.driver.container]
+[build.driver.podman]
 dockerfile = "Dockerfile"
 ```
 
@@ -388,164 +325,152 @@ input](https://buildwarden.github.io/buildwarden/guide/configuration.html#the-bu
 
 ## The container runtime
 
-The container driver runs one of three runtimes: `finch`, `docker` or
-`podman`. The runtime setting takes one of those three names, written as
-they are here (lower case, no directory, no `.exe`), or is left unset. The
-values are the same wherever the runtime is named. The highest of these
-levels that names a runtime is the one in effect:
+A driver runs the container runtime it is named for, and no other. No flag,
+variable or key says which: the driver's name does. So the runtime is chosen as
+any driver is, by naming it or by leaving it to `warden`:
 
-1. `--runtime`
-2. `WARDEN_CTR_CLI`
-3. `[driver.container] cli` in the config file, or its old name `[runtime]
-   cli` (read until 1.0; see [Renamed keys](https://buildwarden.github.io/buildwarden/guide/configuration.html#renamed-keys))
-
-An empty `--runtime` or `WARDEN_CTR_CLI` is not set, and the next level is
-read. `cli = ""` in the file is not set either, and the runtime is detected.
-
-The container driver (`warden-driver-container`) runs the runtime by its
-name, which is looked up on `PATH`. A
-runtime installed outside `PATH` needs its directory added to `PATH`.
-
-### Detection
-
-When no level names a runtime, BuildWarden probes `finch`, then `podman`,
-then `docker`. The first one that is up, its check answering within 3
-seconds, is used, by every command, `warden doctor` included. For `docker`
-the check is `docker version --format '{{.Server.Version}}'`, and the same
-for `podman` (on Linux, where podman has no server, it answers with its own
-version): a query that fails or prints no version means the runtime is not
-running. For `finch` on macOS and Windows it is `finch vm status`, which
-prints the state of finch's VM: `Running` is up, and anything else is not.
-`finch version` is not used there: it starts a stopped VM before it
-answers. On Linux, finch runs without a VM, and its check is `finch
-version`.
-
-A runtime that is up is chosen over starting finch's VM: with finch's VM
-stopped and podman or docker running, detection uses that one. Only when
-none is up, finch is installed and its VM is stopped is finch the runtime,
-and the build starts its VM, unless `start_finch_vm = false` (see [finch's
-VM](#finchs-vm)).
-
-When both `docker` and `podman` are installed and running, and finch is not,
-`podman` is chosen: detection prefers it, as the open-source, free runtime.
-Earlier releases probed `docker` before `podman` and chose `docker` there.
-To use `docker`, name it: `--runtime docker`, `WARDEN_CTR_CLI=docker`, or
-`cli = "docker"` under `[driver.container]`.
-
-### Which commands check the value
-
-Only a command that runs the container runtime checks the setting, and it
-checks the value in effect:
-
-| Command | The runtime setting |
-|---------|---------------------|
-| `warden build`, `warden shell`, `warden doctor` and `warden clean` with the container driver | checked |
-| Every command with a VM driver (`clean` with `qemu` or `vz` no longer removes containers); `setup`; `image prepare` | not read |
-
-So one `warden.toml` can hold the settings of several drivers:
-`warden build --driver qemu` does not fail on a `cli` it does not use.
-`--runtime` is the container driver's flag: with another driver, or on a
-command that selects no driver, it is an unknown flag. A value that a higher
-level replaces is not checked either. With an unsupported `cli` in
-`./warden.toml`, `warden build --runtime docker` builds with Docker, which is
-also the way to build someone else's repository without editing its file.
-
-### A value that is not supported
-
-A value in effect that is not `finch`, `podman` or `docker` is an error. The
-command stops before it looks up or runs anything and before it makes an
-output directory, a container or a network, and `warden` exits 1. The message
-says where the value was set and what to change:
-
-```
-[warden] ERROR: [runtime] cli in /src/repo/warden.toml is "dokcer"; the container driver supports finch, podman and docker
-  To fix: set it to finch, podman or docker, or remove it; --runtime with one of those replaces it for one command
+```sh
+warden build --driver podman --dockerfile Dockerfile
+warden build --guest container:linux --dockerfile Dockerfile
 ```
 
-No other value is tried in its place: neither a lower level's nor a detected
-runtime.
+The second uses the first of `finch`, `podman` and `docker` whose driver and
+program are both installed, and says which:
+
+```text
+[warden] driver: finch for container:linux/arm64 (driver: first that fits; guest: --guest)
+```
+
+It looks at what is installed, not at what runs: with Podman installed but
+stopped and Docker running, it picks `podman`, and the build stops with the error
+[below](#a-runtime-that-is-not-installed-or-not-running). `warden driver which
+--guest container:linux` shows the choice and why. [How warden picks a
+driver](https://buildwarden.github.io/buildwarden/guide/drivers.html#how-warden-picks-a-driver)
+has the rest: `[driver] name` and `WARDEN_DRIVER`, and a preference list of your
+own.
+
+The runtime is run by its name, looked up on `PATH`, with the driver's own
+arguments, so whatever it needs beyond its name is set up outside `warden`:
+
+- A runtime installed outside `PATH`: add its directory to `PATH`.
+- A context or connection other than the default: set the runtime's own
+  variables (`DOCKER_CONTEXT`, `DOCKER_HOST`, `CONTAINER_CONNECTION`,
+  `CONTAINER_HOST`) in the environment `warden` runs in. The runtime
+  inherits them. They must select an engine on this machine: a remote one
+  is refused ([The build link](#the-build-link)).
+
+### The driver's name
+
+The file's name, less `warden-driver-` and, on Windows, `.exe`, is the driver. A
+link is the driver its own name says, whatever file it leads to. A file under
+another name is no driver, `warden-driver-container` included, and refuses every
+command:
+
+```
+[warden] driver: this file is the driver finch, podman or docker, by its name, and it is named warden-driver-container
+  To fix: name it warden-driver-finch, warden-driver-podman or warden-driver-docker
+```
 
 ### A runtime that is not installed or not running
 
-`warden build` and `warden shell` also refuse a runtime that a level names
-but that is not on `PATH`. The container driver refuses it before the build
-starts: no output directory, container or network is made, and `warden`
-exits 1. The message names where the runtime was named, and the fix is to
-install it, or to name another:
+A driver you name whose program is not on `PATH` is refused before the build
+starts: no output directory, container or network is made, and `warden` exits 1:
 
 ```
-[warden] ERROR: WARDEN_CTR_CLI names the container runtime podman, which is not installed (not found on PATH)
-  To fix: install Podman, or set WARDEN_CTR_CLI to another runtime, or unset it
+[warden] ERROR: driver "podman": podman is not on PATH
+  To fix: see https://github.com/buildwarden/buildwarden-driver-container/blob/main/docs/guide.md#requirements
 ```
 
-A named runtime that is on `PATH` but not running (its VM or daemon is
-stopped) is not checked before the build: the build's first call to it, the
-engine-version query above with up to 10 seconds, fails, and `warden` exits
-1 with the fix to start it. The output directory is left, as after any
-failed build:
+A runtime that is installed but not running (its VM or daemon is stopped) is not
+checked before the build: the build's first call to it, its engine's version, with
+up to 10 seconds, fails, and `warden` exits 1. The output directory is left, as
+after any failed build. No other runtime is tried in its place:
 
 ```
 [warden] ERROR: container runtime podman is installed but not running (`podman version --format '{{.Server.Version}}'` failed)
-  To fix: start its machine: podman machine start (or podman machine init the first time); warden doctor checks it
+  To fix: start its machine: podman machine start (or podman machine init the first time), or choose another of finch, podman and docker with --driver; warden doctor --driver podman checks it
 ```
 
-`warden doctor` asks a named runtime the same query and waits up to 10
-seconds. A runtime that is not installed or not running blocks it with the
-errors above: it exits 1 and prints no `ok`. Detection is not tried in its
-place. finch's VM is the exception: see the next section.
-
-When no level names a runtime, `warden doctor` detects it as a build does,
-3 seconds per candidate, so it reports the runtime a build would use. When
-detection finds none running, doctor asks each installed one again, in the
-same order, waiting up to 10 seconds. The first that answers is running but
-too slow for detection, and doctor is blocked with the fix to name it:
+`warden doctor --driver <name>` asks the runtime the same, waiting up to 10
+seconds, and is blocked by either: it exits 1 and prints no `ok`. When nothing is
+wrong it names the runtime:
 
 ```
-[warden] ERROR: container runtime podman is running but answered after more than 3 s, so builds skip it
-  To fix: name it: --runtime podman, WARDEN_CTR_CLI=podman or [driver.container] cli = "podman"
+container runtime: podman
 ```
 
-When none answers, detection's own error says that none is running, with
-the fix to start it. At most, doctor waits 45 seconds: 3 seconds for each
-of the three runtimes and then 10 seconds for each again, 39 seconds, plus
-up to 1 second per query for the runtime's CLI to release its output.
-finch is asked again only when its `finch vm status` did not answer in
-time: a VM whose state finch gave is not slow.
+finch's VM is the exception to both: see [finch's VM](#finchs-vm).
+
+### Settings of the old copy
+
+The old copy chose its runtime itself, or by `--runtime`, `WARDEN_CTR_CLI` or
+`[driver.container] cli`, and read the table `[driver.container]`. These drivers
+read none of that. With one of them, `warden` refuses a setting of the old copy
+that is still set, and says what to write in its place:
+
+```
+[warden] ERROR: podman does not read the settings of the old container driver:
+  WARDEN_CTR_CLI: unset it, and name the runtime as the driver, as --driver docker
+  [driver.container] relay_image in /src/app/warden.toml: write it as [driver.podman] relay_image
+  To fix: change each as its line says, or run the old copy with --driver container
+```
+
+[Settings of the old container
+driver](https://buildwarden.github.io/buildwarden/guide/configuration.html#settings-of-the-old-container-driver)
+has them all. `[driver.container] start_finch_vm` is now `[driver.finch]
+start_vm`.
+
+### Cleaning up
+
+`warden clean` cleans the runtime of the driver it runs: `warden clean --driver
+podman` removes what container builds left in Podman. It leaves the builds that
+are still running, those of the old copy on the same runtime included.
+
+The old copy's own `clean` knows the running builds of the user who runs it, and
+those of other users only when the old copy runs them. On a runtime that several
+users share, `warden clean --driver container` can therefore remove another
+user's running build of `finch`, `podman` or `docker`. Clean such a runtime with
+the driver named for it.
 
 ### finch's VM
 
-On macOS and Windows, finch runs its containers in a VM. A build whose
-runtime is finch starts its stopped VM, says so, and shows finch's output:
+On macOS and Windows, finch runs its containers in a VM, and the driver checks it
+with `finch vm status`, which never starts it (`finch version` would). A build
+with the `finch` driver starts its stopped VM, says so, and shows finch's output:
 
 ```
-[warden] finch's VM is stopped; starting it (finch vm start), as [driver.container] start_finch_vm is true (the default)
+[warden] finch's VM is stopped; starting it (finch vm start), as [driver.finch] start_vm is true (the default)
 INFO[0000] Starting existing Finch virtual machine...
 ```
 
 The start is the build's first call to finch, after the output directory is
-made, whether finch was named or detected (detected only when no other
-runtime is up). It has no time limit of warden's own: `finch vm start` ends
+made. It has no time limit of warden's own: `finch vm start` ends
 when the VM is up or finch gives up, and Ctrl-C stops it. The VM is left
 running after the build, as `finch vm start` by hand leaves it.
 
-`start_finch_vm = false` under `[driver.container]` turns that off. The VM
-is never started: a named finch fails at the build's first call to it, as
-for any runtime that is down, leaving the output directory; a detected one
-is refused before the build starts. The message names the setting and the
-file:
+`start_vm` turns that off:
+
+```toml
+[driver.finch]
+start_vm = false   # never start finch's VM; the default is true
+```
+
+The VM is then never started, and the build fails at its first call to finch, as
+for any runtime that is down, leaving the output directory. The message names the
+setting and the file:
 
 ```
 [warden] ERROR: container runtime finch is installed but its VM is not running (`finch vm status`: Stopped)
-  To fix: start its VM: finch vm start; a build starts it itself when [driver.container] start_finch_vm is true, and it is false in /src/repo/warden.toml
+  To fix: start its VM: finch vm start, or choose another of finch, podman and docker with --driver; warden doctor --driver finch checks it; a build starts it itself when [driver.finch] start_vm is true, and it is false in /src/repo/warden.toml
 ```
 
-The key has no flag and no environment variable. To avoid finch altogether,
-name another runtime. A VM that is not stopped is never started, whatever
-the setting says:
+The key has no flag that sets it false and no environment variable, and is
+finch's alone: `podman` and `docker` do not have it. A VM that is not stopped is
+never started, whatever the setting says:
 
 ```
 [warden] ERROR: container runtime finch is installed but has no VM (`finch vm status`: Nonexistent)
-  To fix: create it: finch vm init
+  To fix: create it: finch vm init, or choose another of finch, podman and docker with --driver; warden doctor --driver finch checks it
 ```
 
 ```
@@ -557,66 +482,17 @@ A `finch vm status` that fails, or prints a state other than `Running`,
 `Stopped` or `Nonexistent`, is an error that quotes what it printed, with
 the fix `check finch: finch vm status`.
 
-`warden doctor` never starts the VM. With the VM stopped and the setting
-true (or unset), finch is the runtime a build would start, so doctor reports
-it and is not blocked:
+`warden doctor --driver finch` never starts the VM. With the VM stopped and the
+setting true (or unset), it says that a build starts it and is not blocked:
 
 ```
 container runtime: finch
-finch's VM is stopped; a build starts it ([driver.container] start_finch_vm is true, the default); to start it now: finch vm start
+finch's VM is stopped; a build starts it ([driver.finch] start_vm is true, the default); to start it now: finch vm start
 ok
 ```
 
-With the setting false it is blocked with the error above, as the build
-would fail. A stopped VM whose `finch vm status` answered only doctor's
-second, 10-second ask is one a build that names no runtime skips, as for
-any runtime too slow for detection, so doctor is blocked with the fix to
-name it:
-
-```
-[warden] ERROR: container runtime finch answered `finch vm status` (Stopped) after more than 3 s, so builds skip it
-  To fix: name it: --runtime finch, WARDEN_CTR_CLI=finch or [driver.container] cli = "finch"; a build that names it starts its VM
-```
-
-Docker, podman and finch on Linux, which has no VM, ignore the key.
-
-<!-- TRANSITIONAL(runtime-former-values): this subsection is removed with
-     internal/container/runtime_former.go, in the change that prepares 1.0. -->
-### A path, or another runtime
-
-Earlier releases ran whatever program the setting named, from every level.
-A repository's `warden.toml` could therefore make `warden` run a program of
-the repository's own on the host. The setting is now limited to the three
-runtimes the container driver supports, and these values stopped working:
-
-| Before | Now |
-|--------|-----|
-| `--runtime /path/to/docker`, `WARDEN_CTR_CLI=/usr/local/bin/podman`, or `cli = "/opt/homebrew/bin/finch"` in a config file | Refused. Name the runtime, and put its directory on `PATH` |
-| `--runtime docker.exe`, `Docker` | Refused. Write `docker` |
-| `WARDEN_CTR_CLI=nerdctl`, or another runtime's program | Refused. There is no supported way to use another runtime with the container driver |
-| A wrapper script, by path or by name, that only sets variables and then runs a supported runtime (`docker-ci` setting `DOCKER_HOST`) | Refused. Name the runtime and set the wrapper's variables (`DOCKER_HOST`, `DOCKER_CONTEXT`, `CONTAINER_HOST`) in the environment |
-| A wrapper that does anything else: `sudo docker`, `podman --remote`, `nerdctl --namespace`, a script that picks a runtime | Refused. There is no supported replacement |
-| `cli = "./tools/docker"` or `cli = "sh"` in a project's `warden.toml` | Refused. This is the hole the limit closes |
-
-A value in one of these forms gets a message that says what to change in
-place of the list of supported values: a supported runtime in another letter
-case or with `.exe`, a path to one, `nerdctl`, and a path to any other
-program. For example:
-
-```
-[warden] ERROR: WARDEN_CTR_CLI is "/opt/homebrew/bin/docker"; the container runtime is named, not given as a path
-  To fix: set WARDEN_CTR_CLI to docker; warden looks docker up on PATH, so if it is installed outside PATH, add its directory to PATH
-```
-
-A wrapper named without a path cannot be told from a typing error and gets
-the error of the section above.
-
-The container driver runs the runtime by its name with `warden`'s arguments
-and nothing else, so a wrapper that added `sudo` or arguments has nothing to
-move to: the runtime has to be reachable by its name alone. For `nerdctl`,
-Finch is the supported runtime built on it. A file named `docker` on your own
-`PATH` that runs something else is run as `docker`; that arrangement is
-neither tested nor supported.
+With the setting false it is blocked, as the build would fail. finch on Linux has
+no VM: it is checked by its version, as the other two are, and ignores the key.
 
 ## Building from source
 
@@ -624,24 +500,24 @@ In this repository (`EXE` is `.exe` on Windows):
 
 | Command | What it does |
 |---|---|
-| `make build` | `make assets`, then `dist/warden-driver-container$(EXE)`, version `dev`, with that file embedded |
+| `make build` | `make assets`, then `dist/warden-driver-finch$(EXE)`, `-podman` and `-docker`, the same bytes, version `dev`, with that file embedded; removes a `dist/warden-driver-container$(EXE)` that an earlier build left |
 | `make assets` | the driver's guest file: `warden-io` for Linux, from the BuildWarden version `go.mod` pins, in `internal/container/guestfiles/`, untracked |
 | `make test-assets` | checks what the driver embeds, after `make build` |
 | `make warden` | `dist/warden$(EXE)`, built without cgo from the BuildWarden version `go.mod` pins |
-| `make driver-conformance [DRIVER=...] [DRIVER_CONFORMANCE_FLAGS=...]` | builds `dist/driver-conformance$(EXE)` at the same pin and runs it against `DRIVER`, by default `dist/warden-driver-container$(EXE)`, its exit code passed on; with no flags it is the qualification tier |
-| `make build-link [RUNTIME=<finch\|docker\|podman>] [BUILD_LINK_OUT=<dir>]` | builds both and runs the [build link](#the-build-link)'s cases with the host's runtime (`RUNTIME`, else the one a build would use): one line per case, `<case> <what> : pass\|fail\|not run (<why>; <why it may be skipped>)`, the evidence under `BUILD_LINK_OUT` (default `dist/build-link/<UTC time>/`). A case not run passes only when the platform cannot run it by its nature (`4-engine` with finch, which has no remote engine; `1s` and `2s` on Windows, which has no `script(1)`) or `BUILD_LINK_ALLOW_SKIP` names it (case ids, separated by spaces or commas; one that names no case stops the run), as CI's job does for what its runner cannot run; a native host never sets it. Any other case not run fails, with its reason (no `script(1)` on Linux or macOS, no IPv6 for an IPv6 fault). It exits 0 when no case fails, and `make`'s 2 on any failure, its `Error <code>` line naming the program's code: 1 when a case failed, 2 when it could not start. It refuses to run with a `warden-driver-container` on `PATH` |
+| `make driver-conformance RUNTIME=<finch\|podman\|docker> [DRIVER_CONFORMANCE_FLAGS=...]` | builds `dist/driver-conformance$(EXE)` at the same pin and runs it against the driver of `RUNTIME` in `dist/`, its exit code passed on; with no flags it is the qualification tier. `DRIVER=<file>` in place of `RUNTIME` names another file. It stops when neither is set |
+| `make build-link RUNTIME=<finch\|podman\|docker> [BUILD_LINK_OUT=<dir>]` | builds both and runs the [build link](#the-build-link)'s cases with the driver of `RUNTIME`, stopping when it is not set: one line per case, `<case> <what> : pass\|fail\|not run (<why>; <why it may be skipped>)`, the evidence under `BUILD_LINK_OUT` (default `dist/build-link/<UTC time>/`). A case not run passes only when the platform cannot run it by its nature (`4-engine` with finch, which has no remote engine; `1s` and `2s` on Windows, which has no `script(1)`) or `BUILD_LINK_ALLOW_SKIP` names it (case ids, separated by spaces or commas; one that names no case stops the run), as CI's job does for what its runner cannot run; a native host never sets it. Any other case not run fails, with its reason (no `script(1)` on Linux or macOS, no IPv6 for an IPv6 fault). It exits 0 when no case fails, and `make`'s 2 on any failure, its `Error <code>` line naming the program's code: 1 when a case failed, 2 when it could not start. It refuses to run with a `warden-driver-<RUNTIME>` on `PATH` |
 | `make test`, `make lint`, `make tidy`, `make clean` | the tests, the linters, `go mod tidy`, and removing `dist/` and the guest file |
 
 `warden` finds a driver on `PATH` first, then beside itself, so `make build`
 and `make warden` put a pair side by side that runs as a release would,
-unless another `warden-driver-container` is on `PATH`.
+unless another driver of that name is on `PATH`.
 
 The driver takes `warden-io` from itself and looks nowhere else: not beside
 itself, and not in a source tree. One built without it, by a plain `go build`,
 refuses every build and `doctor`:
 
 ```
-[warden] ERROR: this warden-driver-container was built without its guest files
+[warden] ERROR: this container driver was built without its guest files
   To fix: build it with 'make build' in buildwarden-driver-container, which embeds them
 ```
 
@@ -659,8 +535,8 @@ never compiled. Such a driver outside its tree fails before it downloads or
 builds anything, naming what it was building:
 
 ```
-[warden] ERROR: holder image: building ./cmd/warden-pause from source: /usr/local/bin/warden-driver-container (version dev) is not inside a buildwarden-driver-container source tree
-  To fix: run 'make build' in the container driver's source tree (buildwarden/buildwarden-driver-container) and use its dist/warden-driver-container
+[warden] ERROR: holder image: building ./cmd/warden-pause from source: /usr/local/bin/warden-driver-podman (version dev) is not inside a buildwarden-driver-container source tree
+  To fix: run 'make build' in the container driver's source tree (buildwarden/buildwarden-driver-container) and use a driver of its dist
 ```
 
 The BuildWarden version is one commit, moved by one change:

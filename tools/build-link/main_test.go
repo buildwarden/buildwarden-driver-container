@@ -162,3 +162,18 @@ func TestShellOutput(t *testing.T) {
 		t.Errorf("output %q, want %q", got, want)
 	}
 }
+
+// The cases run the driver whose runtime they are for, so a run that names none,
+// or the old container driver, stops and says what to set.
+func TestRuntimeIsRequired(t *testing.T) {
+	old := *rtFlag
+	t.Cleanup(func() { *rtFlag = old })
+	for _, rt := range []string{"", "container", "nerdctl"} {
+		*rtFlag = rt
+		_, err := setup()
+		if err == nil || !strings.Contains(err.Error(), "none of finch, podman, docker") ||
+			!strings.Contains(err.Error(), "set RUNTIME") {
+			t.Errorf("-runtime %q: %v", rt, err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
-// Command warden-driver-container is the container driver
-// (specs/driver-contract/v1.md): warden runs it to build in a container
-// runtime (finch, podman or docker).
+// Command warden-driver-container is three container drivers
+// (specs/driver-contract/v1.md) in one program: warden runs it as
+// warden-driver-finch, warden-driver-podman or warden-driver-docker, and it builds
+// in the container runtime its file is named for.
 package main
 
 import (
@@ -8,4 +9,4 @@ import (
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
 )
 
-func main() { drivercmd.Main(container.Driver()) }
+func main() { drivercmd.MainOf(container.Names, container.Driver) }

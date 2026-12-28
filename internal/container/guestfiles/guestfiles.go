@@ -10,7 +10,7 @@ import "github.com/buildwarden/buildwarden/driver"
 // What a driver built without its guest files says, in a build's refusal and
 // in doctor's.
 const (
-	Missing    = "this warden-driver-container was built without its guest files"
+	Missing    = "this container driver was built without its guest files"
 	MissingFix = "build it with 'make build' in buildwarden-driver-container, which " +
 		"embeds them"
 )

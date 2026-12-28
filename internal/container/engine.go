@@ -188,9 +188,9 @@ func podmanIsRemote() (bool, error) {
 }
 
 // runtimeConfig runs a runtime's command that reads its own configuration,
-// within doctorTimeout, and returns its trimmed standard output.
+// within engineTimeout, and returns its trimmed standard output.
 func runtimeConfig(rt string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), doctorTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, rt, args...).Output()
 	return strings.TrimSpace(string(out)), withStderr(err)

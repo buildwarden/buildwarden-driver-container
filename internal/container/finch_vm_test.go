@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,8 +21,6 @@ const (
 	vmUnknown = "Wobbly"
 	vmFails   = "fail"
 	vmHangs   = "hang"
-	// vmHangsOnce hangs on the first `vm status` and says Stopped after.
-	vmHangsOnce = "hang-once"
 )
 
 // How the fake finch's `vm start` goes.
@@ -70,7 +67,6 @@ case "$*" in
 	case "$s" in
 	`+vmFails+`) echo 'FATA[0000] lima: instance "finch" is broken' >&2; exit 1 ;;
 	`+vmHangs+`) /bin/sleep 30 ;;
-	`+vmHangsOnce+`) echo `+vmStopped+` > '`+f.state+`'; /bin/sleep 30 ;;
 	*) echo "$s" ;;
 	esac ;;
 "vm start")
@@ -118,20 +114,13 @@ func withFinchVM(t *testing.T, has bool) {
 	t.Cleanup(func() { finchHasVM = old })
 }
 
-// installFinch puts a fake finch, with a VM, on a PATH of its own, beside
-// a fake of each runtime in others giving its reply, with no runtime
-// named.
-func installFinch(t *testing.T, state, start string, others map[string]reply) *fakeFinch {
+// installFinch puts a fake finch, with a VM, on a PATH of its own.
+func installFinch(t *testing.T, state, start string) *fakeFinch {
 	t.Helper()
 	withFinchVM(t, true)
 	dir := t.TempDir()
 	f := writeFinch(t, dir, state, start)
-	for name, r := range others {
-		writeRuntime(t, dir, name, r)
-	}
 	onlyOnPath(t, dir)
-	t.Setenv("WARDEN_CTR_CLI", "")
-	t.Setenv("WARDEN_RELAY_IMAGE", "")
 	return f
 }
 
@@ -151,13 +140,13 @@ func TestFinchVMStateReadsVMStatus(t *testing.T) {
 		{vmHangs, "", "", true},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
-			f := installFinch(t, tc.fixture, startUp, nil)
+			f := installFinch(t, tc.fixture, startUp)
 			timeout := 3 * time.Second
 			if tc.timedOut {
 				timeout = 200 * time.Millisecond
 			}
 			vm := finchVMState(timeout)
-			if !vm.asked || vm.state != tc.state || vm.said != tc.said ||
+			if vm.state != tc.state || vm.said != tc.said ||
 				vm.timedOut != tc.timedOut {
 				t.Errorf("finchVMState = %+v; want state %q, said %q, "+
 					"timed out %v", vm, tc.state, tc.said, tc.timedOut)
@@ -168,36 +157,36 @@ func TestFinchVMStateReadsVMStatus(t *testing.T) {
 }
 
 // Each state that is not Running has its message and fix, naming `finch
-// vm status`, the state and, when a command read it and it is false,
-// start_finch_vm and its file (Decision 5).
+// vm status`, the state and, when a command read it and it is false, start_vm
+// and its file; the fix goes on as the command says.
 func TestFinchVMErrorsNameTheStateAndTheSetting(t *testing.T) {
 	const off = "in /src/repo/warden.toml"
-	stopped := finchVM{asked: true, state: vmStopped, said: vmStopped}
+	stopped := finchVM{state: vmStopped, said: vmStopped}
 	for _, tc := range []struct {
 		name     string
 		err      error
 		msg, fix string
 	}{
-		{"stopped, the setting false", finchVMError(stopped, off),
+		{"stopped, the setting false", finchVMError(stopped, off, orAnother),
 			"container runtime finch is installed but its VM is not running " +
 				"(`finch vm status`: Stopped)",
-			"start its VM: finch vm start; a build starts it itself when " +
-				"[driver.container] start_finch_vm is true, and it is false " +
-				"in /src/repo/warden.toml"},
-		{"stopped, the setting not read", finchVMError(stopped, ""),
+			"start its VM: finch vm start" + orAnother + "; a build starts it itself " +
+				"when [driver.finch] start_vm is true, and it is false in " +
+				"/src/repo/warden.toml"},
+		{"stopped, the setting not read", finchVMError(stopped, "", ""),
 			"container runtime finch is installed but its VM is not running " +
 				"(`finch vm status`: Stopped)",
 			"start its VM: finch vm start"},
-		{"nonexistent", finchVMError(finchVM{asked: true, state: vmNonexistent}, off),
+		{"nonexistent", finchVMError(finchVM{state: vmNonexistent}, "", ""),
 			"container runtime finch is installed but has no VM " +
 				"(`finch vm status`: Nonexistent)",
 			"create it: finch vm init"},
-		{"an unknown state", finchVMError(finchVM{asked: true, said: "Wobbly\x1b"}, off),
+		{"an unknown state", finchVMError(finchVM{said: "Wobbly\x1b"}, "", ""),
 			"container runtime finch is installed but `finch vm status` failed: " +
 				`"Wobbly\x1b"`,
 			"check finch: finch vm status"},
-		{"no answer", finchVMError(finchVM{asked: true, timedOut: true,
-			waited: 10 * time.Second}, ""),
+		{"no answer", finchVMError(finchVM{timedOut: true,
+			waited: 10 * time.Second}, "", ""),
 			"container runtime finch is installed but `finch vm status` failed: " +
 				"no answer within 10 s",
 			"check finch: finch vm status"},
@@ -210,21 +199,8 @@ func TestFinchVMErrorsNameTheStateAndTheSetting(t *testing.T) {
 			"container runtime finch's VM did not start (`finch vm start`, then " +
 				"`finch vm status`: Stopped)",
 			"start it by hand and see finch's error: finch vm start"},
-		{"named by --runtime, stopped, the setting false",
-			namedFinchVMError(cliFromFlag, stopped, off),
-			"--runtime names the container runtime finch, which is installed but " +
-				"its VM is not running (`finch vm status`: Stopped)",
-			"start its VM: finch vm start; a build starts it itself when " +
-				"[driver.container] start_finch_vm is true, and it is false " +
-				"in /src/repo/warden.toml, or pass --runtime another runtime, " +
-				"or leave it out"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var fe *driver.FixableError
-			if !errors.As(tc.err, &fe) || fe.Msg != tc.msg || fe.Fix != tc.fix {
-				t.Errorf("got %v\nwant %q\nfix  %q", tc.err, tc.msg, tc.fix)
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { wantFixable(t, tc.err, tc.msg, tc.fix) })
 	}
 }
 
@@ -238,31 +214,34 @@ func captureBuildStderr(t *testing.T) *bytes.Buffer {
 	return &b
 }
 
-// finchSettingFile is the project file's start_finch_vm line: "" for none,
+// finchSettingFile is the project file's start_vm line: "" for none,
 // else "true" or "false".
 func finchSettingFile(v string) string {
 	if v == "" {
 		return ""
 	}
-	return "[driver.container]\nstart_finch_vm = " + v + "\n"
+	return "[driver.finch]\nstart_vm = " + v + "\n"
 }
 
 // The start line, as run prints it for a setting from where.
 func startLine(where string) string {
 	return "[warden] finch's VM is stopped; starting it (finch vm start), as " +
-		"[driver.container] start_finch_vm is true (" + where + ")\n"
+		"[driver.finch] start_vm is true (" + where + ")\n"
 }
 
-// The probe makes no call to a named finch, whatever start_finch_vm says
+// buildFix ends a build's fix for a finch that is not up.
+const buildFix = ", or choose another of finch, podman and docker with --driver; " +
+	"warden doctor --driver finch checks it"
+
+// The probe makes no call to finch, whatever start_vm says
 // and whatever state its VM is in: its engine is asked at the build's first
-// engine call (Decision 4, Decision 26).
-func TestNamedFinchProbeAsksNothing(t *testing.T) {
+// engine call.
+func TestFinchProbeAsksNothing(t *testing.T) {
 	for _, setting := range []string{"", "true", "false"} {
-		t.Run("start_finch_vm "+setting, func(t *testing.T) {
-			f := installFinch(t, vmStopped, startUp, nil)
-			r := newRuntimeTest(t)
+		t.Run("start_vm "+setting, func(t *testing.T) {
+			f := installFinch(t, vmStopped, startUp)
+			r := newRuntimeTest(t, "finch")
 			r.configure(finchSettingFile(setting))
-			r.flag = "finch"
 			if err := runtimeCommands[0].call(r); err != nil {
 				t.Errorf("the probe = %v; want it to pass, finch not asked",
 					err)
@@ -272,13 +251,12 @@ func TestNamedFinchProbeAsksNothing(t *testing.T) {
 	}
 }
 
-// The build's first engine call on a named finch asks its VM's state, and
-// starts a stopped VM when start_finch_vm is true or unset, saying so and
+// The build's first engine call on finch asks its VM's state, and
+// starts a stopped VM when start_vm is true or unset, saying so and
 // naming where the value came from; it asks the state again and goes on,
 // or fails with the start hint. With the setting false, or a VM that does
-// not exist or whose state is not known, it never starts it (Decision 4,
-// Decision 8; GLOBAL-10).
-func TestNamedFinchFirstEngineCall(t *testing.T) {
+// not exist or whose state is not known, it never starts it (GLOBAL-10).
+func TestFinchFirstEngineCall(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, start, setting string
 		calls, msg, fix             string
@@ -304,31 +282,26 @@ func TestNamedFinchFirstEngineCall(t *testing.T) {
 			setting: "false", calls: "vm status\n",
 			msg: "container runtime finch is installed but its VM is not running " +
 				"(`finch vm status`: Stopped)",
-			fix: "start its VM: finch vm start; a build starts it itself when " +
-				"[driver.container] start_finch_vm is true, and it is false " +
+			fix: "start its VM: finch vm start" + buildFix + "; a build starts it " +
+				"itself when [driver.finch] start_vm is true, and it is false " +
 				"in <file>"},
 		{name: "nonexistent", state: vmNonexistent, start: startUp,
 			calls: "vm status\n",
 			msg: "container runtime finch is installed but has no VM " +
 				"(`finch vm status`: Nonexistent)",
-			fix: "create it: finch vm init"},
+			fix: "create it: finch vm init" + buildFix},
 		{name: "an unknown state", state: vmUnknown, start: startUp,
 			calls: "vm status\n",
 			msg: "container runtime finch is installed but `finch vm status` " +
 				`failed: "Wobbly"`,
-			fix: "check finch: finch vm status"},
+			fix: "check finch: finch vm status" + buildFix},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := installFinch(t, tc.state, tc.start, nil)
+			f := installFinch(t, tc.state, tc.start)
 			out := captureBuildStderr(t)
-			r := newRuntimeTest(t)
+			r := newRuntimeTest(t, "finch")
 			r.configure(finchSettingFile(tc.setting))
-			r.flag = "finch"
-			set, err := r.settings(drivercmd.CmdRun)
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = checkEngine(context.Background(), "finch", set, false)
+			err := checkEngine(context.Background(), "finch", r.settings(drivercmd.CmdRun))
 			f.wantCalls(tc.calls)
 			fix := strings.ReplaceAll(tc.fix, "<file>", r.file)
 			wantFinchError(t, err, tc.msg, fix)
@@ -372,40 +345,26 @@ func wantStartLine(t *testing.T, out string, started bool, setting, file string)
 	}
 }
 
-// A build with start_finch_vm false in its file, on a named finch whose VM
-// is stopped, never runs vm start and fails at its first engine call, after
-// the state file, with the error naming the setting and the file (Decision
-// 4, Decision 26).
-func TestNamedFinchSettingFalseFailsTheBuild(t *testing.T) {
-	f := installFinch(t, vmStopped, startUp, nil)
+// A build with start_vm false in its file, on a finch whose VM
+// is stopped, never runs vm start and fails at its first engine call, with the
+// error naming the setting and the file.
+func TestFinchSettingFalseFailsTheBuild(t *testing.T) {
+	f := installFinch(t, vmStopped, startUp)
 	out := captureBuildStderr(t)
-	r := newRuntimeTest(t)
+	r := newRuntimeTest(t, "finch")
 	r.configure(finchSettingFile("false"))
-	stateFile := filepath.Join(t.TempDir(), "x.state")
-	_, err := drivercmd.Call(context.Background(), Driver(), drivercmd.CmdRun,
-		&drivercmd.Request{Start: &driver.Start{Contract: 1, BuildID: "k3v9x2ab",
-			Mode: driver.ModeBuild, GuestOS: "linux", TempDir: t.TempDir(),
-			StateFile: stateFile, ConfigFile: r.file,
-			Args: []string{"--runtime=finch"}},
-			Streams: drivercmd.Streams{Stderr: out}},
-		&exitHost{exits: make(chan string, 1)})
-	wantFinchError(t, err, "container runtime finch is installed but its VM is "+
-		"not running (`finch vm status`: Stopped)", "start its VM: finch vm start; "+
-		"a build starts it itself when [driver.container] start_finch_vm is true, "+
+	wantFinchError(t, r.build(), "container runtime finch is installed but its VM is "+
+		"not running (`finch vm status`: Stopped)", "start its VM: finch vm start"+
+		buildFix+"; a build starts it itself when [driver.finch] start_vm is true, "+
 		"and it is false in "+r.file)
 	f.wantCalls("vm status\n")
-	var st state
-	if found, _ := drivercmd.LoadState(stateFile, &st); !found || st.Runtime != "finch" {
-		t.Errorf("state %+v, found %v; want finch, written before the engine call",
-			st, found)
-	}
 	if strings.Contains(out.String(), "starting it") {
 		t.Errorf("printed the start line with the setting false:\n%s", out)
 	}
 }
 
 // On Linux finch has no VM: its check is its version query, as before, it
-// is never started, and start_finch_vm, false here, changes nothing (a2).
+// is never started, and start_vm, false here, changes nothing.
 func TestLinuxFinchKeepsItsVersionQuery(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -420,16 +379,11 @@ func TestLinuxFinchKeepsItsVersionQuery(t *testing.T) {
 			withFinchVM(t, false)
 			installRuntime(t, "finch", tc.r)
 			out := captureBuildStderr(t)
-			r := newRuntimeTest(t)
+			r := newRuntimeTest(t, "finch")
 			r.configure(finchSettingFile("false"))
-			r.flag = "finch"
-			set, err := r.settings(drivercmd.CmdRun)
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = checkEngine(context.Background(), "finch", set, false)
+			err := checkEngine(context.Background(), "finch", r.settings(drivercmd.CmdRun))
 			wantFinchError(t, err, tc.msg, "start its VM: finch vm start "+
-				"(or finch vm init the first time); warden doctor checks it")
+				"(or finch vm init the first time)"+buildFix)
 			if out.Len() != 0 {
 				t.Errorf("printed %q on Linux finch", out)
 			}
@@ -437,79 +391,20 @@ func TestLinuxFinchKeepsItsVersionQuery(t *testing.T) {
 	}
 }
 
-// Detection with nothing named prefers a runtime that is up: with podman
-// up, a stopped finch is passed over and not started (a5).
-func TestDetectionPrefersARuntimeThatIsUp(t *testing.T) {
-	f := installFinch(t, vmStopped, startUp, map[string]reply{"podman": answers})
-	r := newRuntimeTest(t)
-	set, err := r.settings(drivercmd.CmdRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rt, startVM, err := resolveBuildRuntime(set); rt != "podman" || startVM ||
-		err != nil {
-		t.Errorf("resolveBuildRuntime = %q, %v, %v; want podman, no start",
-			rt, startVM, err)
-	}
-	f.wantCalls("vm status\n")
-}
-
-// With none up and finch's VM stopped, a build's detection chooses finch
-// when start_finch_vm is true: the probe passes, and run starts the VM at
-// its first engine call. With the setting false, the probe fails with
-// detection's error, which names finch's state and the setting (Decision
-// 7).
-func TestDetectionChoosesAStoppedFinchOnlyToStartIt(t *testing.T) {
-	t.Run("start_finch_vm unset", func(t *testing.T) {
-		f := installFinch(t, vmStopped, startUp, map[string]reply{"podman": fails})
-		out := captureBuildStderr(t)
-		r := newRuntimeTest(t)
-		if err := runtimeCommands[0].call(r); err != nil {
-			t.Fatalf("the probe = %v; want it to pass", err)
-		}
-		set, err := r.settings(drivercmd.CmdRun)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rt, startVM, err := resolveBuildRuntime(set)
-		if rt != "finch" || !startVM || err != nil {
-			t.Fatalf("resolveBuildRuntime = %q, %v, %v; want finch, its start "+
-				"pending", rt, startVM, err)
-		}
-		f.wantCalls("vm status\nvm status\n")
-		if err := checkEngine(context.Background(), rt, set, startVM); err != nil {
-			t.Fatalf("checkEngine = %v; want the VM started", err)
-		}
-		f.wantCalls("vm status\nvm status\nvm status\nvm start\nvm status\n")
-		wantStartLine(t, out.String(), true, "", "")
-	})
-	t.Run("start_finch_vm false", func(t *testing.T) {
-		f := installFinch(t, vmStopped, startUp, map[string]reply{"podman": fails})
-		r := newRuntimeTest(t)
-		r.configure(finchSettingFile("false"))
-		wantFinchError(t, runtimeCommands[0].call(r),
-			"container runtime finch is installed but its VM is not running "+
-				"(`finch vm status`: Stopped); also installed, not running: "+
-				"podman",
-			"start its VM: finch vm start; a build starts it itself when "+
-				"[driver.container] start_finch_vm is true, and it is false in "+
-				r.file)
-		f.wantCalls("vm status\n")
-	})
-}
-
-// clean, reap and attach detect without starting anything: a stopped finch
-// with nothing else up is detection's error, whatever start_finch_vm says.
+// clean, reap and attach never start finch's VM, whatever start_vm says, and do
+// not ask its state: their own calls find it down.
 func TestCleanDoesNotStartFinch(t *testing.T) {
 	for _, command := range runtimeCommands[2:] {
 		t.Run(command.name, func(t *testing.T) {
-			f := installFinch(t, vmStopped, startUp, nil)
-			r := newRuntimeTest(t)
+			f := installFinch(t, vmStopped, startUp)
+			r := newRuntimeTest(t, "finch")
 			r.configure(finchSettingFile("true"))
-			wantFinchError(t, command.call(r), "container runtime finch is "+
-				"installed but its VM is not running (`finch vm status`: Stopped)",
-				"start its VM: finch vm start")
-			f.wantCalls("vm status\n")
+			if err := command.call(r); err == nil {
+				t.Error("it passed on a finch that is down")
+			}
+			if calls := f.calls(); strings.Contains(calls, "vm start") {
+				t.Errorf("finch ran %q", calls)
+			}
 		})
 	}
 }
@@ -517,155 +412,50 @@ func TestCleanDoesNotStartFinch(t *testing.T) {
 // doctorNote is doctor's line for a stopped finch VM, the setting from
 // where.
 func doctorNote(where string) string {
-	return "finch's VM is stopped; a build starts it ([driver.container] " +
-		"start_finch_vm is true, " + where + "); to start it now: finch vm start\n"
+	return "finch's VM is stopped; a build starts it ([driver.finch] " +
+		"start_vm is true, " + where + "); to start it now: finch vm start\n"
 }
 
-// Doctor never starts finch's VM. A stopped one, named or detected, is
+// Doctor never starts finch's VM. A stopped one is
 // reported under its runtime line with the setting's name and the start
-// hint, and does not block it while start_finch_vm is true; it blocks it
-// with the setting false; a VM that does not exist blocks it either way
-// (Decision 6, a3, a8).
+// hint, and does not block it while start_vm is true; it blocks it
+// with the setting false; a VM that does not exist blocks it either way.
 func TestDoctorReportsAStoppedFinch(t *testing.T) {
-	for _, named := range []bool{true, false} {
-		for _, tc := range []struct {
-			state, setting string
-			out, msg, fix  string
-		}{
-			{state: vmStopped, out: "container runtime: finch\n" +
-				doctorNote("the default")},
-			{state: vmStopped, setting: "true", out: "container runtime: finch\n" +
-				doctorNote("in <file>")},
-			{state: vmStopped, setting: "false",
-				msg: "its VM is not running (`finch vm status`: Stopped)",
-				fix: "and it is false in <file>"},
-			{state: vmNonexistent, msg: "has no VM (`finch vm status`: Nonexistent)",
-				fix: "create it: finch vm init"},
-		} {
-			name := fmt.Sprintf("named %v, %s, start_finch_vm %q", named, tc.state,
-				tc.setting)
-			t.Run(name, func(t *testing.T) {
-				doctorOnStoppedFinch(t, named, tc.state, tc.setting, tc.out,
-					tc.msg, tc.fix)
-			})
-		}
-	}
-}
-
-// doctorOnStoppedFinch runs doctor on a finch, named or not, whose VM is in
-// state, with start_finch_vm set as setting says, and checks that it
-// prints out, unblocked, when msg is "", else that it is blocked with an
-// error holding msg and a fix holding fix; "<file>" stands for the
-// project's config file in out and fix.
-func doctorOnStoppedFinch(t *testing.T, named bool, state, setting, out, msg,
-	fix string) {
-	t.Helper()
-	f := installFinch(t, state, startUp, nil)
-	r := newRuntimeTest(t)
-	r.configure(finchSettingFile(setting))
-	if named {
-		r.flag = "finch"
-	}
-	res, got, err := callContainer(t, drivercmd.CmdDoctor,
-		&drivercmd.Request{Contract: 1, ConfigFile: r.file, Args: r.args()})
-	f.wantCalls("vm status\n")
-	out = strings.ReplaceAll(out, "<file>", r.file)
-	fix = strings.ReplaceAll(fix, "<file>", r.file)
-	if msg == "" {
-		if got = withoutLinkLines(got); err != nil || res.Blocked || got != out {
-			t.Errorf("doctor = %v:\n%q\nwant unblocked:\n%q", err, got, out)
-		}
-		return
-	}
-	var fe *driver.FixableError
-	if !errors.As(err, &fe) || !strings.Contains(fe.Msg, msg) ||
-		!strings.Contains(fe.Fix, fix) || strings.Contains(got, "container runtime:") {
-		t.Errorf("doctor = %v, printed %q; want blocked with %q, fix %q",
-			err, got, msg, fix)
-	}
-}
-
-// Doctor's re-ask, when detection finds none up, skips a finch whose state
-// it knows: a stopped VM is not slow. It asks once more one whose query
-// timed out.
-func TestDoctorReasksFinchOnlyWhenItTimedOut(t *testing.T) {
 	for _, tc := range []struct {
-		state, calls, msg string
+		state, setting string
+		out, msg, fix  string
 	}{
-		{vmStopped, "vm status\n", "its VM is not running (`finch vm status`: Stopped)"},
-		{vmHangs, "vm status\nvm status\n",
-			"`finch vm status` failed: no answer within 0.3 s"},
+		{state: vmRunning, out: "container runtime: finch\n"},
+		{state: vmStopped, out: "container runtime: finch\n" +
+			doctorNote("the default")},
+		{state: vmStopped, setting: "true", out: "container runtime: finch\n" +
+			doctorNote("in <file>")},
+		{state: vmStopped, setting: "false",
+			msg: "its VM is not running (`finch vm status`: Stopped)",
+			fix: "start its VM: finch vm start" + orAnother + "; a build starts it " +
+				"itself when [driver.finch] start_vm is true, and it is false in <file>"},
+		{state: vmNonexistent, msg: "has no VM (`finch vm status`: Nonexistent)",
+			fix: "create it: finch vm init" + orAnother},
 	} {
-		t.Run(tc.state, func(t *testing.T) {
-			f := installFinch(t, tc.state, startUp, map[string]reply{"podman": fails})
-			shortTimeouts(t, 200*time.Millisecond, 300*time.Millisecond)
-			r := newRuntimeTest(t)
-			r.configure(finchSettingFile("false"))
-			_, _, err := callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{
-				Contract: 1, ConfigFile: r.file, Args: r.args()})
-			f.wantCalls(tc.calls)
-			var fe *driver.FixableError
-			if !errors.As(err, &fe) || !strings.Contains(fe.Msg, tc.msg) {
-				t.Errorf("doctor = %v; want %q", err, tc.msg)
-			}
-		})
-	}
-}
-
-// A finch whose 3 s query timed out and whose re-ask then says Stopped is
-// one a build that names nothing skips, so doctor is blocked with the slow
-// hint even with start_finch_vm true, as for one the re-ask finds Running
-// (Decision 26's rule; f4-review finding 1). With the setting false it is
-// blocked with the stopped error naming the setting.
-func TestDoctorBlocksAFinchStoppedOnlyOnTheReask(t *testing.T) {
-	for _, tc := range []struct {
-		setting, msg, fix string
-	}{
-		{"", "container runtime finch answered `finch vm status` (Stopped) " +
-			"after more than 0.2 s, so builds skip it", "name it: --runtime finch"},
-		{"true", "after more than 0.2 s, so builds skip it", "name it: --runtime finch"},
-		{"false", "its VM is not running (`finch vm status`: Stopped)",
-			"start_finch_vm is true, and it is false in"},
-	} {
-		t.Run("start_finch_vm "+tc.setting, func(t *testing.T) {
-			f := installFinch(t, vmHangsOnce, startUp,
-				map[string]reply{"podman": fails})
-			shortTimeouts(t, 200*time.Millisecond, 300*time.Millisecond)
-			r := newRuntimeTest(t)
+		t.Run(tc.state+", start_vm "+tc.setting, func(t *testing.T) {
+			f := installFinch(t, tc.state, startUp)
+			r := newRuntimeTest(t, "finch")
 			r.configure(finchSettingFile(tc.setting))
-			_, got, err := callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{
-				Contract: 1, ConfigFile: r.file, Args: r.args()})
-			f.wantCalls("vm status\nvm status\n")
-			var fe *driver.FixableError
-			if !errors.As(err, &fe) || !strings.Contains(fe.Msg, tc.msg) ||
-				!strings.Contains(fe.Fix, tc.fix) ||
-				strings.Contains(got, "container runtime:") {
-				t.Errorf("doctor = %v, printed %q; want blocked with %q, fix %q",
-					err, got, tc.msg, tc.fix)
+			res, got, err := callContainer(t, "finch", drivercmd.CmdDoctor,
+				&drivercmd.Request{Contract: 1, ConfigFile: r.file})
+			f.wantCalls("vm status\n")
+			if tc.msg == "" {
+				want := strings.ReplaceAll(tc.out, "<file>", r.file)
+				if got = withoutLinkLines(got); err != nil || res.Blocked || got != want {
+					t.Errorf("doctor = %v:\n%q\nwant unblocked:\n%q", err, got, want)
+				}
+				return
+			}
+			wantFixable(t, err, "container runtime finch is installed but "+tc.msg,
+				strings.ReplaceAll(tc.fix, "<file>", r.file))
+			if strings.Contains(got, "container runtime:") {
+				t.Errorf("blocked, doctor printed %q", got)
 			}
 		})
 	}
-}
-
-// describe lists [driver.container] start_finch_vm, a boolean key of run
-// and doctor with no flag (Decision 3).
-func TestDescribeListsStartFinchVM(t *testing.T) {
-	d, err := Driver().Description()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range d.Keys {
-		if k.Key == "driver.container.start_finch_vm" {
-			if k.Type != "boolean" || strings.Join(k.Commands, " ") != "run doctor" {
-				t.Errorf("describe's key %+v", k)
-			}
-			for _, fl := range d.Flags {
-				if strings.Contains(fl.Name, "finch") {
-					t.Errorf("describe has a flag %+v; want the key alone", fl)
-				}
-			}
-			return
-		}
-	}
-	t.Errorf("describe's keys %+v lack driver.container.start_finch_vm", d.Keys)
 }
