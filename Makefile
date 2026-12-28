@@ -88,10 +88,18 @@ driver-conformance: $(if $(DRIVER),,runtime-named)
 # any failure; the program is built and run rather than go run, which turns
 # every failure into 1, so make's "Error <code>" line names its code: 1 when
 # a case failed, 2 when it could not start.
+#
+# BUILD_LINK_IMAGES is where the builds' base images come from. Each build pulls
+# its image again, and Docker Hub allows an address 100 anonymous pulls an hour,
+# which a round of native cases uses up, so by default it is Amazon's copy of the
+# official images. CI names Docker Hub: Amazon caps an address's data, and
+# GitHub's runners share theirs with other projects.
 BUILD_LINK_OUT ?=
+BUILD_LINK_IMAGES ?= public.ecr.aws/docker/library
 build-link: runtime-named build warden
 	go build -o dist/build-link-cases$(EXE) ./tools/build-link
-	dist/build-link-cases$(EXE) -runtime "$(RUNTIME)" -out "$(BUILD_LINK_OUT)"
+	dist/build-link-cases$(EXE) -runtime "$(RUNTIME)" -out "$(BUILD_LINK_OUT)" \
+		-images "$(BUILD_LINK_IMAGES)"
 
 runtime-named:
 	$(if $(filter $(RUNTIMES),$(RUNTIME)),@:,$(error set RUNTIME to one of: $(RUNTIMES)))

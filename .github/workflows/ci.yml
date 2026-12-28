@@ -160,7 +160,9 @@ jobs:
       # The cases this runner may skip, by id: none, every case runs here.
       - env:
           BUILD_LINK_ALLOW_SKIP: ""
-        run: make build-link BUILD_LINK_OUT=dist/build-link/ci
+        run: >-
+          make build-link BUILD_LINK_OUT=dist/build-link/ci
+          BUILD_LINK_IMAGES=docker.io/library
       - if: always()
         run: cat dist/build-link/ci/*.log || true
 

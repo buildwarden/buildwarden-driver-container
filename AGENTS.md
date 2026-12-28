@@ -75,8 +75,11 @@ design's "Tests"; every command, exit code and line of evidence is recorded.
 `warden` looks for no Dockerfile, so each build names what it builds: `--guest
 container:linux` with `--dockerfile <file>`, or with `--script <file> --image
 <image>`. `--driver <name>` names the runtime, one of `finch`, `podman` and
-`docker`; a build names it unless a case says otherwise. The evidence keeps
-`driver list`, `driver which --guest container:linux --json` and each
+`docker`; a build names it unless a case says otherwise. Every case takes its
+base image from `public.ecr.aws/docker/library`, Amazon's copy of Docker Hub's own
+images: each build pulls its image again, and Docker Hub allows an address 100
+anonymous pulls an hour, which one round uses up. CI stays on
+Docker Hub. The evidence keeps `driver list`, `driver which --guest container:linux --json` and each
 `driver.json`.
 
 - **`macos-finch`**: finch with its VM running (the profile's check). The
@@ -91,7 +94,7 @@ container:linux` with `--dockerfile <file>`, or with `--script <file> --image
   the old copy's, below; finch's VM stopped, where `[driver.finch] start_vm` unset
   starts it, false stops the build with the error, and `doctor --driver finch`
   starts nothing; `make driver-conformance RUNTIME=finch
-  DRIVER_CONFORMANCE_FLAGS="--base-image alpine:3.20 --skip shell"`; and `make
+  DRIVER_CONFORMANCE_FLAGS="--base-image public.ecr.aws/docker/library/alpine:3.20 --skip shell"`; and `make
   build-link RUNTIME=finch`.
 - **`macos-any`**: what CI does not run, as it has no macOS job: `make build`
   and `make test`, each exiting 0. It needs no container runtime.
@@ -100,7 +103,7 @@ container:linux` with `--dockerfile <file>`, or with `--script <file> --image
   its `inspect`, `clean`, the one-file cases, a release's file as above, the relay's, the input's, the names'
   and the old copy's cases, below, the interruptions (on Windows, Ctrl-C and the
   driver or warden killed), and `make driver-conformance`, with
-  `DRIVER_CONFORMANCE_FLAGS="--base-image alpine:3.20 --skip shell"`, and `make
+  `DRIVER_CONFORMANCE_FLAGS="--base-image public.ecr.aws/docker/library/alpine:3.20 --skip shell"`, and `make
   build-link`, each with that `RUNTIME`.
 - **`linux-any`**: a Linux machine with docker and podman, each rootful and
   rootless: the `container-any` cases with each configuration it has, each
@@ -122,7 +125,7 @@ build with `dist/`'s driver, which leaves the two helper images on the machine:
 
    Copy `dist/warden` into another such directory. With `<dir>` first on
    `PATH`, and no `go` there: `driver list` names that copy, `doctor --driver <rt>` ends
-   with `ok`, and a `FROM alpine:3.20` build passes with `warden inspect`. Its
+   with `ok`, and a `FROM public.ecr.aws/docker/library/alpine:3.20` build passes with `warden inspect`. Its
    `driver.json` names that copy, `<dir>` still holds one file, and no helper
    image was built.
 2. The same build with a junk file `warden-io` beside the driver: it passes.
@@ -192,8 +195,8 @@ unless it says otherwise:
    holds a release, with `relay_verify = "manifest"`;
 3. `relay_image` naming an image built on the machine with the guide's
    Containerfile, then a reference that does not exist, which fails and tries
-   nothing else, then `alpine:3.20`, an image with no entry point, which fails
-   with `the relay (alpine:3.20) cannot be run` and a fix that names
+   nothing else, then `public.ecr.aws/docker/library/alpine:3.20`, an image with no entry point, which fails
+   with `the relay (public.ecr.aws/docker/library/alpine:3.20) cannot be run` and a fix that names
    `relay_image`. The evidence has the exit code of the runtime's own `run`
    for it: the driver takes 126 and 127 for this failure, as docker and
    podman give, and finch's 1 with the OCI runtime's words for a failed
