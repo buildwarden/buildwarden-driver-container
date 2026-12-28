@@ -24,8 +24,9 @@ it in the drivers, whose `describe` gives it, and with it the
 | `warden-driver-container-<os>-<arch>` | The drivers, one file for each host: `darwin-amd64`, `darwin-arm64`, `linux-amd64`, `linux-arm64`, and `windows-amd64` with `.exe` |
 | `registry-entry-<name>-<os>-<arch>.json` | The entry for a driver registry of each of the file's three names, `finch`, `podman` and `docker`: what its `describe` states, the file's address in the release and its SHA-256 digest. The three of a host name one file |
 | `third-party-licenses.txt` | The offer of the source below, then the licence texts of everything in the drivers and the images |
+| `warden-driver-container-sources.tar` | The source of everything in the network isolation image, below |
 
-That is 21 files. It also publishes two images, each one index for linux/amd64 and
+That is 22 files. It also publishes two images, each one index for linux/amd64 and
 linux/arm64, under the release's own tag:
 
 | Image | What |
@@ -81,26 +82,24 @@ access, then use **Re-run failed jobs**.
    git push origin v1.0.0-dev.1
    ```
 
-3. Keep a copy of the source, below.
-
-## Keep the source
+## The source
 
 The network isolation image holds Alpine's programs, most of them under the GPL:
 iptables, nftables, BusyBox, readline and others. The drivers and the holder hold
 Go code alone, under permissive licences. Every release links the source of
 everything in the image and offers it for three years, and the offer must hold when
-a link no longer does. Whoever pushes the tag keeps, for those three years, the
-copy this makes, with the release's tag checked out:
+a link no longer does: so the release has the source itself, as
+`warden-driver-container-sources.tar`, and nobody keeps another copy.
 
-```sh
-tools/netns-image/fetch-sources.sh ~/warden-driver-container-sources-v1.0.0-dev.1
-```
+The workflow makes that file with
+[`tools/netns-image/fetch-sources.sh`](../tools/netns-image/fetch-sources.sh), which
+downloads what [`tools/netns-image/sources`](../tools/netns-image/sources) pins,
+Alpine's recipes and its own copies of the upstream files, and checks each. A file
+that cannot be had stops the release, so that none is published with a link that is
+already dead.
 
-It downloads what [`tools/netns-image/sources`](../tools/netns-image/sources) pins,
-Alpine's recipes and its own copies of the upstream files, and checks each; it
-needs `curl`, `git`, and `tar` with `xz` and `bzip2`. The release runs it too, so
-that none is published with a link that is already dead. A request comes as an
-issue here; answer it with that copy.
+A request comes as an issue here: answer it with that file of the release. For
+those three years, do not delete a release.
 
 ## A dry run
 

@@ -2,8 +2,7 @@
 
 // Package netnsimage holds the source of what is in the network isolation image
 // and the two scripts a release runs over it, on Linux; its tests check the
-// lists against each other and run the scripts with stand-ins. Whoever keeps a
-// release's source runs fetch-sources.sh on Linux or a Mac, and nothing here
+// lists against each other and run the scripts with stand-ins. Nothing here
 // runs on Windows.
 package netnsimage
 
@@ -115,6 +114,12 @@ func TestSourcesAreOffered(t *testing.T) {
 	// Besides the source, the offer links five licences and where to ask.
 	if n := strings.Count(offer, "\n- "); n != links+6 {
 		t.Errorf("source-offer.txt has %d links, want %d of the source and 6 more", n, links)
+	}
+	// The offer sends the reader to the archive by the name release.yml gives it.
+	const archive = "warden-driver-container-sources.tar"
+	if !strings.Contains(offer, " the release itself, "+archive+".\n") ||
+		!strings.Contains(read(t, "../../.github/workflows/release.yml"), " -cf "+archive+" ") {
+		t.Errorf("source-offer.txt and release.yml do not both name the archive %s", archive)
 	}
 }
 

@@ -1,9 +1,8 @@
 #!/bin/sh
 # Downloads the source of the network isolation image, as the file sources pins it,
 # into a directory, and checks every file. A release runs it, so that none is
-# published with a link that is dead, and whoever pushes a release's tag runs
-# it to keep the copy that the release offers for three years
-# (docs/releasing.md).
+# published with a link that is dead, and attaches the directory as an archive:
+# the copy that the release offers for three years (docs/releasing.md).
 #
 # Output, for each recipe:
 #   <dir>/<recipe>-<version>/recipe/  the whole recipe directory of Alpine's
