@@ -1,0 +1,589 @@
+name: release
+
+# A release of the drivers (docs/releasing.md): a pushed tag builds the two
+# helper images for amd64 and arm64, then the drivers' one file for each host,
+# which names those images by digest. It runs the static checks on those exact
+# files, and builds with them and those exact images on Linux, makes each file's
+# registry entries, one for each of its three names, fetches the source of
+# everything in the network isolation image, pushes the images to
+# ghcr.io/buildwarden/holder and /netns under the release's own tag, and
+# publishes the files, that source among them.
+# vX.Y.Z-dev.N and vX.Y.Z-rc.N, on program/componentization, are pre-releases;
+# vX.Y.Z, on main, is a release; any other tag fails before anything is built.
+# Anyone with write access can push a pre-release's tag, and so publish one; the
+# repository's tag rules reserve vX.Y.Z.
+#
+# On a pull request labelled `release` it is a dry run: everything but the
+# tag's check and the publish job, of the pull request's head and not of its
+# merge, so that its files are those of the commit the native hosts validate.
+# Their version is 0.0.0-dryrun, which no tag can release, and their entries
+# name an address that does not exist, as the drivers name images that were
+# pushed nowhere.
+#
+# Hardening as ci.yml's: a read-only token and no secret, no
+# pull_request_target, checkouts without persisted credentials, actions and
+# images pinned by digest, a timeout on every job. Besides: no cache is restored,
+# so nothing a pull request or a trunk's run wrote is in a release; and the
+# publish job, the only one whose token can write, runs only on a tag, checks
+# out nothing and runs nothing of this repository. It alone holds a credential
+# of the registry, packages: write, which reaches every tag of the two packages,
+# buildwarden/buildwarden's v0 ones included: it pushes the release's own tag,
+# and that only after finding it absent or already naming exactly its image.
+
+on:
+  pull_request:
+    # Not `opened`: a pull request opened with the label fires `labeled` too,
+    # and the second run would cancel the first at the same head.
+    types: [labeled, reopened, synchronize]
+    branches: [main, 'program/**']
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# Only a new push to a pull request cancels a run, that of its older head: a
+# cancelled run counts as red at its head. A tag's run is never cancelled, so
+# that none stops half published. Another label's event, whose jobs are all
+# skipped, has a group of its own, so that it neither cancels nor waits.
+concurrency:
+  group: release-${{ github.event.action == 'labeled' && github.event.label.name != 'release' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+env:
+  # The commit released: the tag's, or the pull request's head.
+  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  # The packages of the helper images. buildwarden/buildwarden pushes its old
+  # copy of the driver's there too, under its v0 tags, which check-tag's refusal
+  # of v0 keeps apart from these.
+  HOLDER_PACKAGE: ghcr.io/buildwarden/holder
+  NETNS_PACKAGE: ghcr.io/buildwarden/netns
+
+jobs:
+  check:
+    # A `labeled` event starts a dry run only when the label is `release`.
+    if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'release') && (github.event.action != 'labeled' || github.event.label.name == 'release'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # Every branch, for check-tag to find the tag's commit on its own.
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: github.event_name == 'push'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=0.0.0-dryrun
+          if [ "$EVENT" = push ]; then
+            version=$(go tool driver-release check-tag "$TAG")
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
+  # The images checked here are the ones pushed: no later job builds one. Their
+  # digests are known before any push, so that the drivers name them and are
+  # tried with them, and nothing is pushed until everything has passed.
+  images:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      holder: ${{ steps.images.outputs.holder }}
+      netns: ${{ steps.images.outputs.netns }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Stops when a file of the source the release links and attaches cannot be
+      # had, or is another. The directory's name is the archive's top folder,
+      # below.
+      - run: tools/netns-image/fetch-sources.sh "$RUNNER_TEMP/warden-driver-container-sources"
+      # Each image is one index of the two architectures, in an OCI archive, with
+      # the release's page as its address, where the offer of its source is.
+      # Without buildx's attestations, the index holds the two images alone. The
+      # amd64 machine emulates arm64 for netns's one apk command.
+      - run: |
+          docker buildx create --use --name release --driver docker-container \
+            --driver-opt image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          mkdir context images
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+              -o "context/warden-pause-$arch" ./cmd/warden-pause
+          done
+          for name in holder netns; do
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              --provenance=false --sbom=false \
+              --annotation "index:org.opencontainers.image.version=$VERSION" \
+              --annotation "index:org.opencontainers.image.url=https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" \
+              --file "internal/container/images/$name.Containerfile" \
+              --output "type=oci,dest=images/$name.tar" context
+          done
+      - id: images
+        run: |
+          for name in holder netns; do
+            digest=$(tar -xOf "images/$name.tar" index.json |
+              jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("not one image") end')
+            skopeo inspect --raw "oci-archive:images/$name.tar" > "$RUNNER_TEMP/index.json"
+            cat "$RUNNER_TEMP/index.json"
+            if [ "sha256:$(sha256sum < "$RUNNER_TEMP/index.json" | cut -d' ' -f1)" != "$digest" ] ||
+              [ "$(jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' "$RUNNER_TEMP/index.json" | sort | paste -sd' ')" != "linux/amd64 linux/arm64" ]; then
+              echo "::error::images/$name.tar is not one index of linux/amd64 and linux/arm64"
+              exit 1
+            fi
+            package=$HOLDER_PACKAGE
+            [ "$name" = holder ] || package=$NETNS_PACKAGE
+            echo "$name=$package@$digest" | tee -a "$GITHUB_OUTPUT"
+          done
+      # What apk add put into the netns image is what sources pins and the
+      # release offers, in both architectures. A later layer's file replaces an
+      # earlier one's.
+      - run: |
+          for arch in amd64 arm64; do
+            dir=$RUNNER_TEMP/netns-$arch
+            skopeo copy --override-os linux --override-arch $arch oci-archive:images/netns.tar "dir:$dir"
+            for layer in $(jq -r '.layers[].digest | ltrimstr("sha256:")' "$dir/manifest.json"); do
+              if tar -tzf "$dir/$layer" | grep -x lib/apk/db/installed; then
+                tar -xzOf "$dir/$layer" lib/apk/db/installed > "$RUNNER_TEMP/installed-$arch"
+              fi
+            done
+          done
+          tools/netns-image/check-packages.sh "$RUNNER_TEMP/installed-amd64" "$RUNNER_TEMP/installed-arm64"
+      # Of everything a release publishes: the drivers with the warden-io inside,
+      # and the two images.
+      - run: |
+          go tool driver-release licenses -o third-party-licenses.txt \
+            -first tools/netns-image/source-offer.txt -add "$RUNNER_TEMP/warden-driver-container-sources/licenses" \
+            ./cmd/warden-driver-container ./cmd/warden-pause github.com/buildwarden/buildwarden/cmd/warden-io
+          grep '^==== ' third-party-licenses.txt
+      # The source itself, for as long as the release is there. Not compressed:
+      # nearly all of it is compressed files.
+      - run: |
+          tar -C "$RUNNER_TEMP" -cf warden-driver-container-sources.tar \
+            warden-driver-container-sources
+          tar -tf warden-driver-container-sources.tar
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: images
+          path: images
+          if-no-files-found: error
+          retention-days: 14
+      # Both go among the release's files as they are: assemble takes every
+      # artifact named build-*.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: build-licenses
+          path: |
+            third-party-licenses.txt
+            warden-driver-container-sources.tar
+          if-no-files-found: error
+          retention-days: 14
+
+  # The files checked here are the ones uploaded: no later job builds one.
+  build:
+    needs: [check, images]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            host: linux-amd64
+            darwin: amd64
+          - runner: ubuntu-24.04-arm
+            host: linux-arm64
+            darwin: arm64
+          - runner: windows-2025
+            host: windows-amd64
+            exe: .exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      HOLDER_IMAGE: ${{ needs.images.outputs.holder }}
+      NETNS_IMAGE: ${{ needs.images.outputs.netns }}
+      BASE: https://github.com/${{ github.repository }}/releases/download/v${{ needs.check.outputs.version }}
+      HOST: ${{ matrix.host }}
+      EXE: ${{ matrix.exe }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The version and the two images are in the environment.
+      - run: make build
+      - run: make test-assets
+      - run: |
+          for name in finch podman docker; do
+            make driver-conformance RUNTIME=$name DRIVER_CONFORMANCE_FLAGS="--tier static"
+          done
+      # That same file, by its name in a release, and its entry for each of its
+      # three names, from the describe of each.
+      - run: |
+          file=release/warden-driver-container-$HOST$EXE
+          mkdir release
+          cp "dist/warden-driver-finch$EXE" "$file"
+          for name in finch podman docker; do
+            go tool driver-release entry -name $name -url "$BASE" -o release "$file"
+          done
+      # The Mac's file, whose guest file is for the architecture of this
+      # machine, which so checks it. It cannot run the file: the entries are
+      # made from what the source states, and a Mac's make test holds that to
+      # describe (AGENTS.md, macos-any).
+      - if: matrix.darwin
+        run: GOOS=darwin GOARCH=${{ matrix.darwin }} make build
+      - if: matrix.darwin
+        run: make test-assets
+      - if: matrix.darwin
+        env:
+          DARWIN: ${{ matrix.darwin }}
+        run: |
+          file=release/warden-driver-container-darwin-$DARWIN
+          cp dist/warden-driver-finch "$file"
+          for name in finch podman docker; do
+            go run ./tools/statement -version "$VERSION" $name "darwin/$DARWIN" > "$RUNNER_TEMP/statement.json"
+            go tool driver-release entry -name $name -url "$BASE" -o release \
+              -statement "$RUNNER_TEMP/statement.json" "$file"
+          done
+      # To compare with what the next job gets.
+      - working-directory: release
+        run: sha256sum *
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: build-${{ matrix.host }}
+          path: release
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble:
+    needs: [check, images, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      HOLDER_IMAGE: ${{ needs.images.outputs.holder }}
+      NETNS_IMAGE: ${{ needs.images.outputs.netns }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: release
+      # An artifact does not keep the execute permission. Every file, those no
+      # machine here runs included, holds the names of the two images: the linker
+      # says nothing of a variable it does not find.
+      - run: |
+          sha256sum release/*
+          chmod +x release/warden-driver-container-*
+          for host in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64 windows-amd64; do
+            file=release/warden-driver-container-$host
+            case $host in windows-*) file=$file.exe ;; esac
+            for name in finch podman docker; do
+              go tool driver-release check "release/registry-entry-$name-$host.json" "$file"
+            done
+            for image in "$HOLDER_IMAGE" "$NETNS_IMAGE"; do
+              if ! grep -qF "$image" "$file"; then
+                echo "::error::$file does not name $image"
+                exit 1
+              fi
+            done
+          done
+      # The release's notes, which the publish job takes as they are.
+      - env:
+          BASE: https://github.com/${{ github.repository }}
+        run: |
+          {
+            cat << END
+          The finch, podman and docker drivers for \`warden\`, built from $SHA. They are one program, and a file of it is the driver it is named for: save your host's file as \`warden-driver-finch\`, \`warden-driver-podman\` or \`warden-driver-docker\`, for the container runtime you have.
+
+          | Host | File | Checked before publishing |
+          |---|---|---|
+          | macOS on Apple silicon | \`warden-driver-container-darwin-arm64\` | Built on Linux and not run on a Mac: the file inside it, and that its source states what its entries do. It is not notarized |
+          | macOS on Intel | \`warden-driver-container-darwin-amd64\` | The same. No build has been run on such a host |
+          | Linux on x86-64 | \`warden-driver-container-linux-amd64\` | The driver contract's static checks, and builds with podman, on this file |
+          | Linux on arm64 | \`warden-driver-container-linux-arm64\` | The driver contract's static checks, and builds with podman, on this file |
+          | Windows on x86-64 | \`warden-driver-container-windows-amd64.exe\` | The driver contract's static checks, on this file. It has no code signature |
+
+          It needs that runtime, and \`warden\` v0.7.0-dev.10 or later. That version runs the driver you name, as \`--driver podman\`; only a later one also picks one by itself. To install the podman driver on macOS or Linux, with \`<host>\` as in the file's name:
+
+          \`\`\`sh
+          host=<host>
+          runtime=podman
+          curl -fLO $BASE/releases/download/v$VERSION/warden-driver-container-\$host
+          curl -fLO $BASE/releases/download/v$VERSION/registry-entry-\$runtime-\$host.json
+          grep "sha256:\$(shasum -a 256 warden-driver-container-\$host | cut -d' ' -f1)\\"" registry-entry-\$runtime-\$host.json
+          \`\`\`
+
+          The last line prints the entry's \`location\` when the file has the digest there, and nothing when it has not. Then \`chmod +x\` the file and save it as \`warden-driver-podman\` beside \`warden\` or in a directory on \`PATH\`. [The guide]($BASE/blob/v$VERSION/docs/guide.md#from-a-release) has the rest, and Windows.
+
+          \`registry-entry-<runtime>-<host>.json\` is the entry of one of the three drivers for a driver registry; the three of a host name the same file. \`third-party-licenses.txt\` has the licences of what is inside the drivers and the images below.
+
+          ## The helper images
+
+          The first build pulls two images, for linux/amd64 and linux/arm64, which the drivers name by digest:
+
+          - \`$HOLDER_IMAGE\`, which holds a build's network namespace and does nothing;
+          - \`$NETNS_IMAGE\`, which puts the build link's rules into it.
+
+          The release's tag names them too, \`$HOLDER_PACKAGE:v$VERSION\` and \`$NETNS_PACKAGE:v$VERSION\`. The relay is [a release of its own](https://github.com/buildwarden/buildwarden-relay), which the driver downloads.
+
+          ## The network isolation image's programs, and their source
+
+          END
+            cat tools/netns-image/source-offer.txt
+          } > notes.md
+          cat notes.md
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 14
+
+  # Real builds with the release's own file and images, before either is public:
+  # a registry on the machine holds the images, and podman, whose configuration
+  # can send it there for ghcr.io/buildwarden, pulls them by the digests the
+  # driver names. docker cannot be sent elsewhere so; ci.yml builds with it.
+  verify:
+    needs: [images, assemble]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      ARCH: ${{ matrix.arch }}
+      HOLDER_IMAGE: ${{ needs.images.outputs.holder }}
+      NETNS_IMAGE: ${{ needs.images.outputs.netns }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: images
+          path: images
+      - run: podman version && skopeo --version
+      - run: |
+          docker run --detach --publish 127.0.0.1:5000:5000 \
+            docker.io/library/registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/v2/
+          for name in holder netns; do
+            skopeo copy --all --preserve-digests --dest-tls-verify=false \
+              "oci-archive:images/$name.tar" "docker://127.0.0.1:5000/buildwarden/$name:verify"
+          done
+          printf '%s\n' '[[registry]]' 'prefix = "ghcr.io/buildwarden"' \
+            'location = "127.0.0.1:5000/buildwarden"' 'insecure = true' |
+            sudo tee /etc/containers/registries.conf.d/release.conf
+      # The driver alone in a directory, as a user has it. shell and exited are
+      # skipped as in ci.yml.
+      - run: |
+          dir=$(mktemp -d)
+          install -m 0755 "release/warden-driver-container-linux-$ARCH" "$dir/warden-driver-podman"
+          make driver-conformance DRIVER="$dir/warden-driver-podman" \
+            DRIVER_CONFORMANCE_FLAGS="--smoke \
+            --base-image docker.io/library/alpine:3.20 --skip shell --skip exited"
+          test "$(ls -A "$dir")" = warden-driver-podman
+      # The builds ran the images named, and made none in their place.
+      - run: |
+          podman image ls --digests
+          podman image exists "$HOLDER_IMAGE"
+          podman image exists "$NETNS_IMAGE"
+          if podman image ls --format '{{.Repository}}' | grep -E '^localhost/warden-(holder|netns)$'; then
+            echo "::error::the driver built a helper image"
+            exit 1
+          fi
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [check, images, build, assemble, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      HOLDER_IMAGE: ${{ needs.images.outputs.holder }}
+      NETNS_IMAGE: ${{ needs.images.outputs.netns }}
+    # Every step runs beside the release's files, and the images are one level
+    # up. bash named here has pipefail, which the default shell has not: a
+    # pipeline that cannot read its input stops the job, not only its last
+    # command.
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: images
+          path: images
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: notes
+      # The files are exactly a release's 22, and each driver is the one its three
+      # entries name, in this release, by the digest the checks left there. Each
+      # names the two images, which are the archives' here by their digests.
+      - run: |
+          for host in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64 windows-amd64; do
+            file=warden-driver-container-$host
+            case $host in windows-*) file=$file.exe ;; esac
+            echo "$file" >> ../expected
+            sum=$(sha256sum "$file" | cut -d' ' -f1)
+            want="https://github.com/$GH_REPO/releases/download/$TAG/$file#sha256:$sum"
+            for name in finch podman docker; do
+              entry=registry-entry-$name-$host.json
+              echo "$entry" >> ../expected
+              have=$(jq -r '"\(.name) \(.location)"' "$entry")
+              if [ "$have" != "$name $want" ]; then
+                echo "::error::$entry has the name and location $have, and $file is $want"
+                exit 1
+              fi
+            done
+            for image in "$HOLDER_IMAGE" "$NETNS_IMAGE"; do
+              if ! grep -qF "$image" "$file"; then
+                echo "::error::$file does not name $image"
+                exit 1
+              fi
+            done
+          done
+          printf '%s\n' third-party-licenses.txt warden-driver-container-sources.tar >> ../expected
+          if ! diff <(sort ../expected) <(find . -mindepth 1 -printf '%P\n' | sort); then
+            echo "::error::the files are not exactly those of a release: see above"
+            exit 1
+          fi
+          printf '%s\n' "$HOLDER_IMAGE ../images/holder.tar" "$NETNS_IMAGE ../images/netns.tar" > ../refs
+          while read -r ref archive; do
+            digest=$(tar -xOf "$archive" index.json | jq -r '.manifests[].digest')
+            if [ "$digest" != "${ref#*@}" ]; then
+              echo "::error::$archive holds $digest, and the drivers name $ref"
+              exit 1
+            fi
+          done < ../refs
+      # A release is published whole, once: a published one is refused, before
+      # its images are looked at, and a draft, which a run that failed here
+      # left, is replaced.
+      - run: |
+          releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | "\(.draft) \(.id)"')
+          while read -r draft id; do
+            [ -n "$id" ] || continue
+            if [ "$draft" != true ]; then
+              echo "::error::$TAG is already released, and a release is never replaced: tag another version"
+              exit 1
+            fi
+            gh api --method DELETE "repos/$GH_REPO/releases/$id"
+          done <<< "$releases"
+      # Each image's tag is absent, or names exactly this release's image, which
+      # is what a run made again after a failure finds. Anything else, or an
+      # answer that is not clear, stops the release before either is pushed: a
+      # tag is never moved. An image built again has another digest, so only the
+      # failed jobs of a run can be run again, with the images it built.
+      - run: |
+          echo "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          while read -r ref archive; do
+            tagged=${ref%@*}:$TAG
+            if skopeo inspect --raw "docker://$tagged" > ../have 2> ../inspect.err; then
+              if [ "sha256:$(sha256sum < ../have | cut -d' ' -f1)" != "${ref#*@}" ]; then
+                echo "::error::$tagged is already another image, and a tag is never moved: re-run the failed jobs alone of the run that pushed it, or tag another version"
+                exit 1
+              fi
+              echo "$tagged is there already"
+            elif grep -qi 'manifest unknown' ../inspect.err; then
+              echo "$tagged is absent"
+              echo "$ref $archive" >> ../absent
+            else
+              cat ../inspect.err
+              echo "::error::cannot tell whether $tagged names an image: see above"
+              exit 1
+            fi
+          done < ../refs
+          touch ../absent
+      # Each archive's own bytes, both architectures' images and then the index,
+      # which the tag names. A digest other than the drivers' fails the copy.
+      - run: |
+          while read -r ref archive; do
+            if ! skopeo copy --all --preserve-digests "oci-archive:$archive" "docker://${ref%@*}:$TAG"; then
+              echo "::error::${ref%@*} was not pushed. If the registry denied it, this repository has no write access to the package: docs/releasing.md, Before the first tag. Then re-run the failed jobs"
+              exit 1
+            fi
+          done < ../absent
+      # Anyone can pull what the drivers name, by its digest and with no login: a
+      # driver whose images cannot be pulled builds nothing.
+      - run: |
+          while read -r ref _; do
+            skopeo inspect --raw --no-creds "docker://$ref" > ../have
+            if [ "sha256:$(sha256sum < ../have | cut -d' ' -f1)" != "${ref#*@}" ]; then
+              echo "::error::the registry gives another image for $ref"
+              exit 1
+            fi
+          done < ../refs
+      # Nobody sees the draft until every file is in it. A tag with a suffix is
+      # a pre-release, and never the latest.
+      - run: |
+          kind=()
+          case "$TAG" in *-*) kind=(--prerelease --latest=false) ;; esac
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes-file ../notes.md "${kind[@]}" ./*
+          gh release edit "$TAG" --draft=false "${kind[@]}"

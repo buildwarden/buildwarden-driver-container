@@ -137,7 +137,7 @@ func (b *build) resolveRelayImage(ctx context.Context) error {
 // image built on this machine and never pushed is one a user may name.
 func (b *build) namedRelayImage() error {
 	b.relayImage = b.d.relay.image
-	if imageExists(b.relayImage) {
+	if b.imageExists(b.relayImage) {
 		logInfo(b.req, "Using relay image: "+b.relayImage)
 		return nil
 	}
@@ -178,7 +178,7 @@ func (b *build) wrappedRelayImage(ctx context.Context) error {
 		return err
 	}
 	b.relayImage = "warden-relay-image:" + contentHash(relayContainerfile, bin)
-	if imageExists(b.relayImage) {
+	if b.imageExists(b.relayImage) {
 		return nil
 	}
 	logInfo(b.req, "Building relay image: "+b.relayImage)
