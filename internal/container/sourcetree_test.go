@@ -64,7 +64,7 @@ func TestSourceRootAboveTheExecutable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := tree(t, tc.mods)
-			executableAt(t, filepath.Join(root, "src", "dist", "warden-driver-container"))
+			executableAt(t, filepath.Join(root, "src", "dist", "warden-driver-docker"))
 			got, err := sourceRoot()
 			switch {
 			case tc.want == "" && err == nil:
@@ -84,7 +84,7 @@ func TestSourceRootAboveTheExecutable(t *testing.T) {
 // gives it, naming the package it was building.
 func TestSourceRootIgnoresTheWorkingDirectory(t *testing.T) {
 	t.Chdir(tree(t, map[string]string{".": thisModule}))
-	exe := filepath.Join(tree(t, nil), "warden-driver-container")
+	exe := filepath.Join(tree(t, nil), "warden-driver-docker")
 	executableAt(t, exe)
 	err := goBuildLinux(holderPackage, filepath.Join(t.TempDir(), "warden-pause"))
 	want := "building ./cmd/warden-pause from source: " + exe +
@@ -97,7 +97,7 @@ func TestSourceRootIgnoresTheWorkingDirectory(t *testing.T) {
 		t.Fatalf("error %T, want a FixableError", err)
 	}
 	wantFix := "run 'make build' in the container driver's source tree " +
-		"(buildwarden/buildwarden-driver-container) and use its dist/warden-driver-container"
+		"(buildwarden/buildwarden-driver-container) and use a driver of its dist"
 	if fixable.Fix != wantFix {
 		t.Errorf("fix %q, want %q", fixable.Fix, wantFix)
 	}
@@ -112,7 +112,7 @@ func TestDevBuildsFromTheSourceTree(t *testing.T) {
 	}
 	fakeCLI(t, `"image inspect") exit 1 ;;`)
 	root := tree(t, map[string]string{".": thisModule})
-	executableAt(t, filepath.Join(root, "dist", "warden-driver-container"))
+	executableAt(t, filepath.Join(root, "dist", "warden-driver-docker"))
 	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "go-calls")
 	// The fake records its directory, its environment and its arguments,
 	// and writes the file -o names: build -o <out> <package>.

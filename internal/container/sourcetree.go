@@ -40,8 +40,8 @@ func sourceRoot() (string, error) {
 		}
 	}
 	return "", driver.Fixable("run 'make build' in the container driver's source tree "+
-		"(buildwarden/buildwarden-driver-container) and use its "+
-		"dist/warden-driver-container",
+		"(buildwarden/buildwarden-driver-container) and use a "+
+		"driver of its dist",
 		"%s (version %s) is not inside a buildwarden-driver-container source tree",
 		exe, driver.WardenVersion)
 }

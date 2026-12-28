@@ -49,6 +49,24 @@ func TestLiveBuilds(t *testing.T) {
   200     1 /opt/my tools/warden-driver-container run
   201   200 docker container wait warden-build-k3v9x2ab
 `, true},
+		// The three drivers and the old one can share a runtime, so each keeps the
+		// running builds of all (warden-driver-container is the rows above).
+		{"docker's waiter under warden-driver-docker", `
+  200     1 /usr/local/bin/warden-driver-docker run
+  201   200 docker container wait warden-build-k3v9x2ab
+`, true},
+		{"podman's waiter under warden-driver-podman", `
+  200     1 /opt/my tools/warden-driver-podman run
+  201   200 podman container wait warden-build-k3v9x2ab
+`, true},
+		{"finch's waiter under warden-driver-finch", `
+  200     1 warden-driver-finch run
+  201   200 finch container wait warden-build-k3v9x2ab
+`, true},
+		{"a waiter under another driver", `
+  200     1 /usr/local/bin/warden-driver-nerdctl run
+  201   200 docker container wait warden-build-k3v9x2ab
+`, false},
 		{"another program by a path that holds a blank", `
   200     1 /opt/my tools/warden-driver-container.bak run
   201   200 docker container wait warden-build-k3v9x2ab

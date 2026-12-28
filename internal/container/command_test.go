@@ -27,7 +27,6 @@ func dockerOnPath(t *testing.T, cases string) (log string) {
 	writeScript(t, filepath.Join(dir, "docker"), "#!/bin/sh\necho \"$*\" >> '"+log+
 		"'\ncase \"$1 $2\" in\n"+cases+"\nesac\n")
 	t.Setenv("PATH", dir)
-	t.Setenv("WARDEN_CTR_CLI", "")
 	t.Setenv("WARDEN_RELAY_IMAGE", "")
 	return log
 }
@@ -59,19 +58,22 @@ func removals(t *testing.T, log string) string {
 	return strings.Join(out, "\n")
 }
 
-func callContainer(t *testing.T, command string, req *drivercmd.Request) (
+// callContainer calls command of the driver name through the kit.
+func callContainer(t *testing.T, name, command string, req *drivercmd.Request) (
 	*drivercmd.Result, string, error) {
 	t.Helper()
 	var out bytes.Buffer
 	req.Streams = drivercmd.Streams{Stdin: strings.NewReader(""), Stdout: &out,
 		Stderr: &out}
-	res, err := drivercmd.Call(context.Background(), Driver(), command, req, nil)
+	res, err := drivercmd.Call(context.Background(), Driver(name), command, req, nil)
 	return res, out.String(), err
 }
 
-// reap removes one build's containers, network and work directories on the runtime its state file names, and nothing of another
-// build; its own settings are not read (DRV-24, DRV-C10).
-func TestReapFromTheStateFile(t *testing.T) {
+// reap removes one build's containers, network and work directories on the
+// driver's runtime, and nothing of another build. It needs the build's ID alone:
+// the driver writes no state file, and the build's config file may be gone
+// (DRV-24, DRV-C10).
+func TestReap(t *testing.T) {
 	log := dockerOnPath(t, runtimeWithBuilds)
 	tmp := t.TempDir()
 	work := filepath.Join(tmp, "warden-container-k3v9x2ab-123")
@@ -81,16 +83,10 @@ func TestReapFromTheStateFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stateFile := filepath.Join(t.TempDir(), "build-container-k3v9x2ab.state")
-	if err := drivercmd.SaveState(stateFile, state{Runtime: "docker"}); err != nil {
-		t.Fatal(err)
-	}
-	// A config file that is gone, and a flag that would be refused: neither
-	// is read with a state file.
-	res, out, err := callContainer(t, drivercmd.CmdReap, &drivercmd.Request{Contract: 1,
-		BuildID: "k3v9x2ab", TempDir: tmp, StateFile: stateFile,
-		ConfigFile: filepath.Join(t.TempDir(), "gone.toml"),
-		Args:       []string{"--runtime=./rt"}})
+	res, out, err := callContainer(t, "docker", drivercmd.CmdReap,
+		&drivercmd.Request{Contract: 1, BuildID: "k3v9x2ab", TempDir: tmp,
+			StateFile:  filepath.Join(t.TempDir(), "none.state"),
+			ConfigFile: filepath.Join(t.TempDir(), "gone.toml")})
 	if err != nil {
 		t.Fatalf("reap: %v\n%s", err, out)
 	}
@@ -124,40 +120,14 @@ func TestReapFromTheStateFile(t *testing.T) {
 // never nothing to remove (DRV-24).
 func TestReapRuntimeNotAnswering(t *testing.T) {
 	dockerOnPath(t, `*) exit 1 ;;`)
-	stateFile := filepath.Join(t.TempDir(), "x.state")
-	if err := drivercmd.SaveState(stateFile, state{Runtime: "docker"}); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err := callContainer(t, drivercmd.CmdReap, &drivercmd.Request{Contract: 1,
-		BuildID: "k3v9x2ab", StateFile: stateFile})
+	_, _, err := callContainer(t, "docker", drivercmd.CmdReap,
+		&drivercmd.Request{Contract: 1, BuildID: "k3v9x2ab",
+			StateFile: filepath.Join(t.TempDir(), "none.state")})
 	var fe *driver.FixableError
 	if !errors.As(err, &fe) || !strings.Contains(fe.Msg, "docker") ||
 		!strings.Contains(fe.Fix, "start Docker") {
 		t.Errorf("reap = %v, want the runtime's fixable error", err)
 	}
-}
-
-// A state file's runtime is checked again as it is read back: one that is
-// not supported is refused, and nothing is run (DRV-61).
-func TestStateFileRuntimeChecked(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "ran")
-	dir := t.TempDir()
-	shipPrograms(t, dir, marker, "rt")
-	t.Setenv("PATH", dir)
-	stateFile := filepath.Join(t.TempDir(), "x.state")
-	if err := drivercmd.SaveState(stateFile, state{Runtime: filepath.Join(dir,
-		"rt")}); err != nil {
-		t.Fatal(err)
-	}
-	for _, command := range []string{drivercmd.CmdReap, drivercmd.CmdAttach} {
-		_, _, err := callContainer(t, command, &drivercmd.Request{Contract: 1,
-			BuildID: "k3v9x2ab", StateFile: stateFile})
-		var fe *driver.FixableError
-		if !errors.As(err, &fe) || !strings.Contains(fe.Msg, "the state file") {
-			t.Errorf("%s = %v, want the state file's runtime refused", command, err)
-		}
-	}
-	wantNotRun(t, marker)
 }
 
 // clean removes the leftovers of every build that is neither in keep_ids
@@ -166,9 +136,8 @@ func TestCleanKeepsTheLiveBuilds(t *testing.T) {
 	log := dockerOnPath(t, runtimeWithBuilds)
 	// A temporary directory of the test's own: in the system's, clean would
 	// remove, and count, the work directories of the host's real builds.
-	res, out, err := callContainer(t, drivercmd.CmdClean, &drivercmd.Request{Contract: 1,
-		TempDir: t.TempDir(), KeepIDs: []string{"live1234"},
-		Args: []string{"--runtime=docker"}})
+	res, out, err := callContainer(t, "docker", drivercmd.CmdClean,
+		&drivercmd.Request{Contract: 1, TempDir: t.TempDir(), KeepIDs: []string{"live1234"}})
 	if err != nil {
 		t.Fatalf("clean: %v\n%s", err, out)
 	}
@@ -184,62 +153,14 @@ func TestCleanKeepsTheLiveBuilds(t *testing.T) {
 	}
 }
 
-// doctor names the runtime it resolved and reports each part of the build
+// doctor names the driver's runtime and reports each part of the build
 // link, and leaves ok to warden (DRV-25, DRV-82).
 func TestDoctorNamesTheRuntime(t *testing.T) {
 	dockerOnPath(t, dockerAnswers)
-	res, out, err := callContainer(t, drivercmd.CmdDoctor, &drivercmd.Request{Contract: 1,
-		Args: []string{}})
+	res, out, err := callContainer(t, "docker", drivercmd.CmdDoctor,
+		&drivercmd.Request{Contract: 1})
 	want := "container runtime: docker\n" + linkLines("unix:///var/run/docker.sock")
 	if err != nil || res.Blocked || out != want {
 		t.Errorf("doctor = %+v, %v:\n%q", res, err, out)
-	}
-}
-
-// The build writes the runtime it resolved to its state file before it
-// creates anything: here the first runtime call fails, and the file holds
-// the runtime (DRV-61).
-func TestRunWritesTheState(t *testing.T) {
-	dockerOnPath(t, `*) exit 1 ;;`)
-	stateFile := filepath.Join(t.TempDir(), "x.state")
-	start := &driver.Start{Contract: 1, BuildID: "k3v9x2ab", Mode: driver.ModeBuild,
-		GuestOS: "linux", StateFile: stateFile, TempDir: t.TempDir(),
-		Args: []string{"--runtime=docker"}}
-	var out bytes.Buffer
-	_, err := drivercmd.Call(context.Background(), Driver(), drivercmd.CmdRun,
-		&drivercmd.Request{Start: start, Streams: drivercmd.Streams{Stderr: &out}},
-		&exitHost{exits: make(chan string, 1)})
-	if err == nil {
-		t.Fatal("a build on a runtime that fails every call succeeded")
-	}
-	var st state
-	if found, err := drivercmd.LoadState(stateFile, &st); !found || err != nil ||
-		st.Runtime != "docker" {
-		t.Errorf("state %+v, %v, %v; want the runtime docker", st, found, err)
-	}
-}
-
-// describe is valid for the contract, lists what the driver implements, and
-// states the one guest it runs and no required program, as it takes any one of
-// three.
-func TestDescribe(t *testing.T) {
-	d, err := Driver().Description()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"run", "reap", "doctor", "clean", "attach"}
-	if strings.Join(d.Commands, " ") != strings.Join(want, " ") || !d.Capabilities.Shell ||
-		d.Name != "container" || len(d.Guests) != 1 ||
-		d.Guests[0] != "container:linux/"+runtime.GOARCH || d.External != nil {
-		t.Errorf("describe %+v", d)
-	}
-}
-
-// describe sends a defect's report to this repository's issues, where the
-// driver is developed.
-func TestDescribeBugURL(t *testing.T) {
-	want := "https://github.com/buildwarden/buildwarden-driver-container/issues/new"
-	if got := Driver().Describe.BugURL; got != want {
-		t.Errorf("bug_url %q, want %q", got, want)
 	}
 }

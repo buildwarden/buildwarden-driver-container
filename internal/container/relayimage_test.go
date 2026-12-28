@@ -2,7 +2,6 @@ package container
 
 import (
 	"errors"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,9 +14,9 @@ const relayImageFix = "set it to an image reference such as " +
 	"registry.example/relay:v1, or remove it"
 
 // Empty and references pass (dev is TestRelayImageDev's); a value shaped like an option, or holding
-// a space or a control character, is refused from either key of the file and
+// a space or a control character, is refused from the file and
 // from WARDEN_RELAY_IMAGE, by the probe of run and by doctor, before the runtime is
-// resolved.
+// looked for: each driver reads its own table.
 func TestRelayImageShape(t *testing.T) {
 	passes := []string{"", "ghcr.io/buildwarden/relay:v0.2.0",
 		"localhost:5000/relay@sha256:0123", "relay"}
@@ -43,19 +42,12 @@ func TestRelayImageShape(t *testing.T) {
 		"the probe of run": runtimeCommands[0].call,
 		"doctor":           runtimeCommands[1].call,
 	}
-	keys := []struct{ table, label string }{
-		{"runtime", "[runtime] relay_image"},
-		{"driver.container", "[driver.container] relay_image"},
-	}
-	for _, k := range keys {
+	for _, driver := range Names {
 		for _, v := range passes {
-			t.Run(k.label+" passes "+v, func(t *testing.T) {
-				r := newRuntimeTest(t)
-				// Detection finds nothing, on any host: a real runtime's
-				// version query, killed at its timeout, can leave a child
-				// holding the test's directory (windows-latest).
-				t.Setenv("PATH", t.TempDir())
-				r.configure(relayImageFile(k.table, v))
+			t.Run(driver+" passes "+v, func(t *testing.T) {
+				r := newRuntimeTest(t, driver)
+				t.Setenv("PATH", t.TempDir()) // no runtime, on any host
+				r.configure(relayImageFile(driver, v))
 				err := runtimeCommands[0].call(r)
 				if err != nil && !isRuntimeError(err) {
 					t.Errorf("probe: %v", err)
@@ -65,18 +57,18 @@ func TestRelayImageShape(t *testing.T) {
 	}
 	for name, v := range refused {
 		for cmd, call := range commands {
-			for _, k := range keys {
-				t.Run(cmd+" refuses "+name+" from "+k.label, func(t *testing.T) {
-					r := newRuntimeTest(t)
-					r.configure(relayImageFile(k.table, v))
-					msg := r.inFile(k.label) + " is " + strconv.Quote(v) +
-						": not an image reference"
+			for _, driver := range Names {
+				t.Run(cmd+" of "+driver+" refuses "+name, func(t *testing.T) {
+					r := newRuntimeTest(t, driver)
+					r.configure(relayImageFile(driver, v))
+					msg := r.inFile("[driver."+driver+"] relay_image") + " is " +
+						strconv.Quote(v) + ": not an image reference"
 					wantFixable(t, call(r), msg, relayImageFix)
 				})
 			}
 			t.Run(cmd+" refuses "+name+" from WARDEN_RELAY_IMAGE", func(t *testing.T) {
-				r := newRuntimeTest(t)
-				r.configure("[driver.container]\nrelay_image = \"dev\"\n")
+				r := newRuntimeTest(t, "podman")
+				r.configure(relayImageFile("podman", "dev"))
 				t.Setenv("WARDEN_RELAY_IMAGE", v)
 				wantFixable(t, call(r), "WARDEN_RELAY_IMAGE is "+strconv.Quote(v)+
 					": not an image reference", relayImageFix)
@@ -88,21 +80,16 @@ func TestRelayImageShape(t *testing.T) {
 // WARDEN_IMAGE, the variable's earlier name, is the build's image: the driver
 // does not take it for the relay's, whatever it holds.
 func TestWardenImageIsNotTheRelays(t *testing.T) {
-	r := newRuntimeTest(t)
-	r.configure("")
+	r := newRuntimeTest(t, "podman")
 	t.Setenv("WARDEN_IMAGE", "--help")
-	set, err := drivercmd.Resolve("container", Settings, drivercmd.CmdRun, nil, "",
-		os.Environ())
-	if err != nil {
-		t.Fatal(err)
-	}
+	set := r.settings(drivercmd.CmdRun)
 	if v, ok := set.String("relay-image"); ok {
 		t.Errorf("relay-image = %q, from %s", v, set.Source("relay-image"))
 	}
 }
 
-func relayImageFile(table, v string) string {
-	return "[" + table + "]\nrelay_image = " + tomlString(v) + "\n"
+func relayImageFile(name, v string) string {
+	return "[driver." + name + "]\nrelay_image = " + tomlString(v) + "\n"
 }
 
 // wantFixable checks that err is a FixableError with msg and fix.

@@ -23,7 +23,8 @@ concurrency:
 
 jobs:
   # Build and every test on Linux and Windows. make test runs the driver
-  # contract's static tier, with a fake runtime and with none. macOS is not
+  # contract's static tier under each driver's name, with a fake runtime and
+  # with none. macOS is not
   # here: GitHub often gives a macOS job no runner and cancels it, which turns
   # ci-ok red with no code at fault. A Mac runs the same commands in native
   # validation (AGENTS.md, macos-any).
@@ -82,14 +83,20 @@ jobs:
       - run: make tidy
       - run: git diff --exit-code go.mod go.sum
 
-  # The driver contract's suite at the kit's pin, against the driver with
-  # Docker: first its smoke tier, then both tiers in full, which is the
-  # driver's qualification. attach needs a terminal, which a runner step has
+  # The driver contract's suite at the kit's pin, against the docker driver and
+  # the podman driver, each on the runner's own runtime: first its smoke tier,
+  # then both tiers in full, which is the driver's qualification. attach needs a terminal, which a runner step has
   # not, and a container's first process cannot be killed from inside it to
   # make the environment exit: shell and exited are natively validated
   # (macos-finch, container-any).
   conformance:
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [docker, podman]
     runs-on: ubuntu-latest
+    env:
+      RUNTIME: ${{ matrix.runtime }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,39 +107,45 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: docker version
+      - run: '"$RUNTIME" version'
       - run: make build
       - run: >-
           make driver-conformance
-          DRIVER_CONFORMANCE_FLAGS="--smoke --driver-arg=--runtime=docker
-          --base-image alpine:3.20 --skip shell --skip exited"
+          DRIVER_CONFORMANCE_FLAGS="--smoke
+          --base-image docker.io/library/alpine:3.20 --skip shell --skip exited"
       - run: >-
           make driver-conformance
-          DRIVER_CONFORMANCE_FLAGS="--driver-arg=--runtime=docker
-          --base-image alpine:3.20 --skip shell --skip exited"
+          DRIVER_CONFORMANCE_FLAGS="--base-image docker.io/library/alpine:3.20
+          --skip shell --skip exited"
       # The driver alone in a directory, with no source tree above it, runs a
       # build. Its helper images are named, as a release names them: here by
       # the tags the steps above left.
       - run: |
           pkg=github.com/buildwarden/buildwarden-driver-container/internal/container
-          ref() { docker image ls --format '{{.Repository}}:{{.Tag}}' "$1" | grep .; }
+          ref() { "$RUNTIME" image ls --format '{{.Repository}}:{{.Tag}}' "$1" | grep .; }
           holder=$(ref warden-holder)
           netns=$(ref warden-netns)
           dir=$(mktemp -d)
-          go build -tags guestfiles -o "$dir/" -ldflags \
+          go build -tags guestfiles -o "$dir/warden-driver-$RUNTIME" -ldflags \
             "-X $pkg.holderImageRef=$holder -X $pkg.netnsImageRef=$netns" \
             ./cmd/warden-driver-container
-          make driver-conformance DRIVER="$dir/warden-driver-container" \
-            DRIVER_CONFORMANCE_FLAGS="--smoke --driver-arg=--runtime=docker \
-            --base-image alpine:3.20 --skip shell --skip exited"
+          make driver-conformance DRIVER="$dir/warden-driver-$RUNTIME" \
+            DRIVER_CONFORMANCE_FLAGS="--smoke \
+            --base-image docker.io/library/alpine:3.20 --skip shell --skip exited"
           ls -A "$dir"
-          test "$(ls -A "$dir")" = warden-driver-container
+          test "$(ls -A "$dir")" = "warden-driver-$RUNTIME"
 
   # The build link's cases (make build-link; docs/guide.md, "The build
-  # link") with Docker, rootful, case 4's faults included; the evidence is
-  # in the step's log.
+  # link") with Docker, rootful, and with Podman, rootless, case 4's faults
+  # included; the evidence is in the step's log.
   build-link:
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [docker, podman]
     runs-on: ubuntu-latest
+    env:
+      RUNTIME: ${{ matrix.runtime }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,16 +156,43 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: docker version
+      - run: '"$RUNTIME" version'
       # The cases this runner may skip, by id: none, every case runs here.
       - env:
           BUILD_LINK_ALLOW_SKIP: ""
-        run: make build-link RUNTIME=docker BUILD_LINK_OUT=dist/build-link/ci
+        run: make build-link BUILD_LINK_OUT=dist/build-link/ci
       - if: always()
         run: cat dist/build-link/ci/*.log || true
 
+  # A container guest with no driver named: warden runs the first of finch,
+  # podman and docker whose file and program are both there. This runner has
+  # podman and docker, so it is podman.
+  selection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The build runs the checked-out code; keep it from writing a Go cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: podman version && docker version
+      - run: make build warden
+      - run: |
+          set -o pipefail
+          project=$(mktemp -d)
+          printf 'FROM docker.io/library/alpine:3.20\nRUN echo built > /built\n' > "$project/Dockerfile"
+          dist/warden build --guest container:linux --dockerfile "$project/Dockerfile" \
+            -o "$project/out" "$project" 2>&1 | tee "$project/log"
+          grep -F 'driver: podman for container:linux/' "$project/log"
+          jq -e '.name == "podman"' "$project/out/driver.json"
+          dist/warden inspect "$project/out"
+
   ci-ok:
-    needs: [test, lint, tidy, conformance, build-link]
+    needs: [test, lint, tidy, conformance, build-link, selection]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

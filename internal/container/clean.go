@@ -148,14 +148,18 @@ func liveProcessBuilds() map[string]bool {
 	return liveBuilds(string(out))
 }
 
-// driverProgram is the base name of the container driver's binary.
-const driverProgram = "warden-driver-container"
+// driverPrograms are the base names of the drivers whose builds a runtime can
+// hold: the three this program is, and the old container driver, which warden
+// still ships and which runs any of the three runtimes. They share a runtime, so
+// the clean of one keeps the running builds of all.
+var driverPrograms = []string{"warden-driver-finch", "warden-driver-podman",
+	"warden-driver-docker", "warden-driver-container"}
 
 // liveBuilds parses a `ps -A -ww -o pid=,ppid=,args=` listing and returns
 // the IDs of the builds whose waiter runs under a live driver: a process
 // whose arguments are exactly `<runtime> container wait warden-build-<id>`,
-// the runtime one of runtimes by name or path, whose parent in the same
-// listing is a warden-driver-container. A waiter whose driver was killed is
+// the runtime one of Names by name or path, whose parent in the same
+// listing is one of driverPrograms. A waiter whose driver was killed is
 // orphaned (its parent is then init, a subreaper or gone) and does not
 // count, so a build whose driver is dead is cleaned while its container
 // still runs (Decision 25). No other process that names a build counts:
@@ -165,8 +169,8 @@ const driverProgram = "warden-driver-container"
 //
 // ps prints arguments joined by blanks, so a driver whose path holds one is
 // also recognised by its whole command line less warden's trailing " run"
-// (isDriver). The waiter's runtime is always a bare name (the runtime
-// setting refuses a path), so its arguments are split at blanks.
+// (isDriver). The waiter's runtime is always a bare name
+// (Names), so its arguments are split at blanks.
 func liveBuilds(listing string) map[string]bool {
 	type proc struct {
 		ppid string
@@ -209,15 +213,15 @@ func cutField(s string) (field, rest string) {
 }
 
 // isDriver reports whether the command line args, as ps prints it, is a
-// warden-driver-container: its first argument's base name is driverProgram,
+// container driver: its first argument's base name is one of driverPrograms,
 // or, for a path that holds a blank, the whole line less the " run" warden
-// starts it with has that base name.
+// starts it with has such a base name.
 func isDriver(args string) bool {
-	if path.Base(strings.Fields(args)[0]) == driverProgram {
+	if slices.Contains(driverPrograms, path.Base(strings.Fields(args)[0])) {
 		return true
 	}
 	bin, ok := strings.CutSuffix(args, " run")
-	return ok && path.Base(bin) == driverProgram
+	return ok && slices.Contains(driverPrograms, path.Base(bin))
 }
 
 // waiterBuild is the build ID that args wait on, when args are a waiter's:
@@ -226,7 +230,7 @@ func waiterBuild(args []string) (string, bool) {
 	if len(args) != 4 || args[1] != "container" || args[2] != "wait" {
 		return "", false
 	}
-	if _, ok := supportedRuntime(path.Base(args[0])); !ok {
+	if !slices.Contains(Names, path.Base(args[0])) {
 		return "", false
 	}
 	id, ok := strings.CutPrefix(args[3], "warden-build-")

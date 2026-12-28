@@ -48,11 +48,8 @@ var Version = "dev"
 // runner runs builds inside containers on one runtime, with network
 // isolation enforced by iptables.
 type runner struct {
-	runtime string // "finch", "podman" or "docker", supportedRuntime's own
+	runtime string // one of Names
 	relay   relayChoice
-	// startFinchVM is a detected finch whose VM is stopped, for run's first
-	// engine call to start (resolveBuildRuntime).
-	startFinchVM bool
 }
 
 // build holds the mutable state for a single build invocation.

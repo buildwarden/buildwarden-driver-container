@@ -1,7 +1,7 @@
 # How it works
 
-The container driver's flow, as pseudocode: what it does, in what order, and
-what it talks to. It is kept in step with the code: a change to the driver's
+The flow of the container drivers `finch`, `podman` and `docker`, one program, as
+pseudocode: what it does, in what order, and what it talks to. It is kept in step with the code: a change to the driver's
 flow updates its pseudocode here in the same change. The rest of BuildWarden,
 `warden`, the session and collector, the relay and `warden-io initialize`, is
 in BuildWarden's
@@ -10,60 +10,51 @@ in BuildWarden's
 ## Container driver (`internal/container`, `cmd/warden-driver-container`)
 
 ```
+name := base name of the path it was started as, less "warden-driver-" and, on
+    Windows, ".exe" (the kit's MainOf); a link has its own name
+name not finch, podman or docker -> every command refused, exit 1, naming the
+    three
+runtime := name. Nothing else is asked, by any command: no flag, variable, key
+    or state file says which
 the driver embeds no warden-io (a plain go build) -> probe, run and doctor
     are refused, fixable, before anything else; describe, reap, clean and
     attach use none
-resolve the runtime (--runtime, WARDEN_CTR_CLI, [driver.container] cli, else
-    the first of finch, podman, docker that is up; any other value is
-    refused before anything is run) and write it to the state file
-    the check: docker/podman `version --format {{.Server.Version}}`; finch
+the runtime's check: docker/podman `version --format {{.Server.Version}}`; finch
     on macOS and Windows `finch vm status` (Running is up; Stopped,
     Nonexistent, a failure, another word or no answer is not; it never
     starts the VM), on Linux (no VM) `finch version`; by runtime.GOOS,
     never a fallback
-    detection asks each candidate its check, 3 s each, for every command,
-    doctor included; none up and finch's VM Stopped: run and its probe take
-    finch, its start pending, when [driver.container] start_finch_vm is
-    true (unset = true); false -> detection's error naming the state and
-    the setting, in the probe. clean, reap and attach never take it
-    probe: a named runtime not on PATH -> fixable error naming where it was
-    named, before any output directory exists; no engine call (a named
-    finch is asked nothing, whatever start_finch_vm says); detection is
-    not tried in its place
-    build: a named runtime's first engine call is its check (10 s); it
-    fails -> fixable "installed but not running", start hint, warden doctor
-    build, finch with a VM (named, or detected with its start pending):
+    describe: name; external.executables [name], so warden refuses a build
+    whose runtime is not on PATH, or passes the driver over when none is named
+    probe: not on PATH -> fixable, before any output directory exists; no
+    engine call (finch is asked nothing, whatever start_vm says)
+    build: its first engine call is the check (10 s); it fails -> fixable
+    "installed but not running", start hint, another driver, warden doctor. No
+    other runtime is tried in its place
+    build, finch with a VM:
         state := finch vm status (10 s)
         Running -> go on
-        Stopped, start_finch_vm true -> print "finch's VM is stopped;
-            starting it (finch vm start), as [driver.container]
-            start_finch_vm is true (<the default | in <file>>)"; run
+        Stopped, start_vm true (unset = true) -> print "finch's VM is
+            stopped; starting it (finch vm start), as [driver.finch]
+            start_vm is true (<the default | in <file>>)"; run
             `finch vm start`, output on the driver's stderr, no deadline
             but the build's context; it fails, or state is not Running
             after it -> fixable "did not start", fix: finch vm start by
             hand. The VM is left running
-        Stopped, start_finch_vm false -> fixable "its VM is not running
+        Stopped, start_vm false -> fixable "its VM is not running
             (`finch vm status`: Stopped)", fix names the setting and file
         Nonexistent -> fixable, fix: finch vm init; anything else ->
             fixable quoting what finch printed; never started
         (the output directory is left after any of these, as after any
         failed build)
-    doctor: a named runtime: its check (10 s); not on PATH, failing or not
-    answering -> blocked with the fix. None named: detection, as above, and
-    the runtime it chooses is not asked again; none up -> each installed
-    candidate asked again, in detection's order, 10 s each: the first that
-    answers -> blocked, "running but answered after more than 3 s", fix:
-    name it; none -> detection's error and start hint. At most 45 s:
-    3 x 3 s + 3 x 10 s = 39 s, plus up to 1 s per query (WaitDelay)
-    doctor, finch with a VM: never starts it. Stopped and start_finch_vm
-    true -> "container runtime: finch" and the line "finch's VM is
-    stopped; a build starts it (...); to start it now: finch vm start",
-    not blocked (detected: before any re-ask, as the build would take it);
+    doctor: the check (10 s); not on PATH, failing or not answering ->
+    blocked with the fix; else "container runtime: <name>"
+    doctor, finch with a VM: never starts it. Stopped and start_vm true ->
+    "container runtime: finch" and the line "finch's VM is stopped; a build
+    starts it (...); to start it now: finch vm start", not blocked;
     Stopped and false -> blocked with the build's error; Nonexistent or
-    unknown -> blocked. Detected finch is re-asked only when its 3 s query
-    timed out; the re-ask says Running -> the slow hint above; Stopped and
-    start_finch_vm true -> blocked, "answered `finch vm status` (Stopped)
-    after more than 3 s", fix: name it (builds naming nothing skip it)
+    unknown -> blocked
+    clean, reap, attach: on the runtime alone; finch's VM is never started
 the engine (probe of run, run, doctor; not clean, reap, attach):
     docker: DOCKER_HOST, else `docker context inspect` (DOCKER_CONTEXT or
     the current context); podman: CONTAINER_HOST, else, on Linux with no
@@ -77,13 +68,13 @@ the engine (probe of run, run, doctor; not clean, reap, attach):
     unix://, npipe://, fd://, or ssh/tcp/http(s) to loopback -> local
     anything else, or no endpoint -> fixable "build link: engine: the
     <rt> engine is at <endpoint> (<source>), not on this machine"; the
-    probe fails before any output directory; doctor is blocked, a named
-    runtime's engine checked before its version query
+    probe fails before any output directory; doctor is blocked,
+    the engine checked before its version query
     doctor prints, after the runtime's line, "build link: engine: sound
     (<endpoint>)" and, for each part below, "build link: <part>: made by
     each build and checked before it starts"
 the relay's settings (probe of run, run, doctor), nothing downloaded:
-    relay_image set (WARDEN_RELAY_IMAGE and [runtime] relay_image included):
+    relay_image set (WARDEN_RELAY_IMAGE included):
         "dev", or not an image reference -> refused
         relay_source, relay_shapes or relay_verify set too -> refused,
             naming both places
@@ -186,7 +177,8 @@ watch:
 
 `clean` keeps a build whose lock is held, or whose waiter, `<runtime> container
 wait warden-build-<id>` in one `ps -A -ww -o pid=,ppid=,args=` listing, runs
-under a live `warden-driver-container`. A waiter whose driver was killed is
+under a live `warden-driver-finch`, `-podman`, `-docker` or `-container` (the old
+copy of the driver, which can share the runtime). A waiter whose driver was killed is
 orphaned and keeps nothing; no other process that names the build counts. With
 no `ps` (Windows), only the locks keep a build.
 

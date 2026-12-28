@@ -66,13 +66,13 @@ func TestNoGuestFiles(t *testing.T) {
 	start := &driver.Start{Contract: 1, BuildID: "k3v9x2ab", Mode: driver.ModeBuild,
 		GuestOS: "linux", BaseImage: "alpine", TempDir: filepath.Join(t.TempDir(), "tmp"),
 		StateFile: filepath.Join(t.TempDir(), "x.state")}
-	_, runErr := run(t.Context(), start, nil)
-	_, doctorErr := doctor(t.Context(), &drivercmd.DoctorRequest{})
-	for name, err := range map[string]error{"the probe": preflight(t.Context(), start),
+	_, runErr := onRuntime("docker").run(t.Context(), start, nil)
+	_, doctorErr := onRuntime("docker").doctor(t.Context(), &drivercmd.DoctorRequest{})
+	for name, err := range map[string]error{"the probe": onRuntime("docker").preflight(t.Context(), start),
 		"run": runErr, "doctor": doctorErr} {
 		var fe *driver.FixableError
 		if !errors.As(err, &fe) ||
-			fe.Msg != "this warden-driver-container was built without its guest files" ||
+			fe.Msg != "this container driver was built without its guest files" ||
 			fe.Fix != "build it with 'make build' in buildwarden-driver-container, "+
 				"which embeds them" {
 			t.Errorf("%s: %v", name, err)
@@ -84,16 +84,15 @@ func TestNoGuestFiles(t *testing.T) {
 		}
 	}
 
-	if _, err := Driver().Description(); err != nil {
+	if _, err := Driver("docker").Description(); err != nil {
 		t.Errorf("describe: %v", err)
 	}
 	for _, command := range []string{drivercmd.CmdReap, drivercmd.CmdClean} {
-		req := &drivercmd.Request{Contract: 1, TempDir: t.TempDir(),
-			Args: []string{"--runtime=docker"}}
+		req := &drivercmd.Request{Contract: 1, TempDir: t.TempDir()}
 		if command == drivercmd.CmdReap {
 			req.BuildID = "k3v9x2ab"
 		}
-		res, out, err := callContainer(t, command, req)
+		res, out, err := callContainer(t, "docker", command, req)
 		if err != nil || res.Removed == 0 {
 			t.Errorf("%s = %+v, %v:\n%s", command, res, err, out)
 		}
@@ -108,7 +107,7 @@ func TestOneFile(t *testing.T) {
 "container cp") cat > "$(dirname "$0")/copied" ;;`)
 	junkBesideTheDriver(t)
 	stampedVersion(t)
-	executableAt(t, filepath.Join(tree(t, nil), "warden-driver-container"))
+	executableAt(t, filepath.Join(tree(t, nil), "warden-driver-docker"))
 	oldHolder, oldNetns := holderImageRef, netnsImageRef
 	holderImageRef, netnsImageRef = "holder@sha256:aa", "netns@sha256:bb"
 	t.Cleanup(func() { holderImageRef, netnsImageRef = oldHolder, oldNetns })
@@ -153,7 +152,7 @@ func TestOneFile(t *testing.T) {
 // nothing downloaded.
 func TestDevBuildAloneFailsFirst(t *testing.T) {
 	_, log := fakeCLI(t, `*) ;;`)
-	executableAt(t, filepath.Join(tree(t, nil), "warden-driver-container"))
+	executableAt(t, filepath.Join(tree(t, nil), "warden-driver-docker"))
 	b := &build{buildID: "k3v9x2ab",
 		d:   &runner{runtime: "docker", relay: relayChoice{image: "relay"}},
 		req: &driver.BuildRequest{BaseImage: "alpine", TempDir: t.TempDir()}}
