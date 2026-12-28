@@ -1,6 +1,6 @@
-# The container driver's build. No target sets a version: every build is dev,
-# so a dev driver builds its holder from this tree when a build starts
-# (docs/guide.md, "Building from source").
+# The container driver's build. Unless VERSION and the two images are given, as a
+# release does, it is a dev build, which makes its helper images from this tree
+# when a build starts (docs/guide.md, "Building from source").
 
 GOLANGCI_LINT ?= golangci-lint
 # EXE is ".exe" when the target OS is Windows, where warden finds a driver only
@@ -22,11 +22,28 @@ GUESTFILES := internal/container/guestfiles
 # same bytes under three names with the guest file inside. An earlier build's
 # dist/warden-driver-container goes: warden would find it, and it is no driver
 # now. The copies are new files, never written over old ones: macOS kills a
-# program whose signed file changed in place.
+# program whose signed file changed in place. Without cgo, so that a Linux file
+# needs no C library, and with -trimpath, so that none has the builder's paths.
+#
+# A release gives VERSION, the driver's version, with HOLDER_IMAGE and
+# NETNS_IMAGE, the two helper images it publishes, by digest
+# (docs/releasing.md): all three or none, as a driver that names a version has no
+# source tree to make its images from. GOOS and GOARCH in the environment build
+# for another platform.
+VERSION ?=
+HOLDER_IMAGE ?=
+NETNS_IMAGE ?=
+CONTAINER := github.com/buildwarden/buildwarden-driver-container/internal/container
+RELEASE := $(words $(VERSION) $(HOLDER_IMAGE) $(NETNS_IMAGE))
+RELEASE_FLAGS := $(if $(filter 3,$(RELEASE)),-ldflags "-X $(CONTAINER).Version=$(VERSION) \
+	-X $(CONTAINER).holderImageRef=$(HOLDER_IMAGE) \
+	-X $(CONTAINER).netnsImageRef=$(NETNS_IMAGE)")
 build: assets
+	$(if $(filter 0 3,$(RELEASE)),,$(error give VERSION, HOLDER_IMAGE and NETNS_IMAGE together, or none))
 	mkdir -p dist
 	rm -f dist/warden-driver-container$(EXE) $(RUNTIMES:%=dist/warden-driver-%$(EXE))
-	go build -tags guestfiles -o dist/warden-driver-finch$(EXE) ./cmd/warden-driver-container
+	CGO_ENABLED=0 go build -tags guestfiles -trimpath $(RELEASE_FLAGS) \
+		-o dist/warden-driver-finch$(EXE) ./cmd/warden-driver-container
 	cp dist/warden-driver-finch$(EXE) dist/warden-driver-podman$(EXE)
 	cp dist/warden-driver-finch$(EXE) dist/warden-driver-docker$(EXE)
 

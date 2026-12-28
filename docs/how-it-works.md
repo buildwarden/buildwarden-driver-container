@@ -183,8 +183,9 @@ orphaned and keeps nothing; no other process that names the build counts. With
 no `ps` (Windows), only the locks keep a build.
 
 The image's own `ENTRYPOINT` never runs, and nothing from the image exists
-until the network is already isolated. A release sets the holder and sidecar
-images, which it publishes, and runs them by digest; with none set, the
+until the network is already isolated. A release's driver names the holder and
+sidecar images, which that release publishes, by digest: the engine has them, or
+they are pulled, and no other is tried. With none set, the
 driver builds them from its embedded Containerfiles and tags them by content
 hash.
 

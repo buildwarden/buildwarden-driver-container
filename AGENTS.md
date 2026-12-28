@@ -21,6 +21,7 @@ one driver named `container`, "the old copy": the drivers are developed here.
 | How the driver works, as pseudocode | [`docs/how-it-works.md`](docs/how-it-works.md) |
 | The commands | `make build` (`dist/warden-driver-finch`, `-podman` and `-docker`, the same bytes, with their guest file embedded), `make test-assets` (what it embeds), `make warden` (`dist/warden` at the pin), `make driver-conformance` and `make build-link` (the build link's native cases), each with `RUNTIME=finch\|podman\|docker`, `make test`, `make lint`, `make tidy`, `make clean`; [`Makefile`](Makefile), and the guide's "Building from source" |
 | The code | [`internal/container`](internal/container) (the driver; its support images' Containerfiles under `images/`; in `guestfiles/` the `warden-io` it embeds, written there untracked by `make assets`, which `make build` runs, and found nowhere else), [`cmd/warden-driver-container`](cmd/warden-driver-container) (its `main`, and the contract's static tier as a test), [`cmd/warden-pause`](cmd/warden-pause) (the namespace holder's program), [`tools/build-link`](tools/build-link) (`make build-link`, and the probe it gives each build) |
+| How the drivers are released: tags, a release's files and images, a dry run, the source kept | [`docs/releasing.md`](docs/releasing.md); `.github/workflows/release.yml`, whose steps common to every driver are the kit's `driver-release`; [`tools/statement`](tools/statement), what `describe` states for a host whose file cannot run where it is built; [`tools/netns-image`](tools/netns-image), the source of what is in the network isolation image, which moves with its packages |
 | The driver contract, the bootstrap model and the standards (GLOBAL-, UX-, TEST-, BOOT-, FLOW- rules), until they move here; the paths the code's comments name (`specs/`, `docs/development/`) are there | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden): `specs/driver-contract/v1.md`, `docs/development/` |
 | The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
 | How work is designed, queued, reviewed and merged | `LOOP.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow); this repository's profile is [`loop-profile.yaml`](loop-profile.yaml) |
@@ -37,7 +38,8 @@ one driver named `container`, "the old copy": the drivers are developed here.
   runtime and with none; CI also runs the suite's lifecycle tier and the build
   link's cases with `docker` and with `podman`, the driver alone in a directory
   included, a build that names no driver and must use `podman`, and `make test-assets` after
-  `make build`.
+  `make build`. A pull request labelled `release` also gets a dry run of the
+  release, which on Linux builds with the release's own file and images.
 - The kit pin is one commit of `buildwarden/buildwarden`, moved by one
   ordinary change: `go get github.com/buildwarden/buildwarden@<commit>`, then
   `make tidy`. `go.mod` names the executor, `warden` and
@@ -82,7 +84,8 @@ container:linux` with `--dockerfile <file>`, or with `--script <file> --image
   one-file cases, below; a build with `--guest container:linux` and no driver named
   that fetches over HTTPS, uses finch and says so, its ledger verified and its
   `driver.json` naming the driver found beside warden; `warden shell` under `script(1)` and its
-  exit codes; the relay's cases, below; the input's cases, below;
+  exit codes; the relay's cases, below; the input's cases, below; a release's
+  file, below, when the pull request has the label `release`;
   SIGINT, SIGTERM and the driver or warden killed mid-build, leaving nothing
   that `warden clean` does not remove; the names' cases and
   the old copy's, below; finch's VM stopped, where `[driver.finch] start_vm` unset
@@ -94,7 +97,7 @@ container:linux` with `--dockerfile <file>`, or with `--script <file> --image
   and `make test`, each exiting 0. It needs no container runtime.
 - **`container-any`**: each runtime the machine has, docker or podman, by its
   driver's name (`.exe` files on Windows): `driver list`, `doctor`, a build and
-  its `inspect`, `clean`, the one-file cases, the relay's, the input's, the names'
+  its `inspect`, `clean`, the one-file cases, a release's file as above, the relay's, the input's, the names'
   and the old copy's cases, below, the interruptions (on Windows, Ctrl-C and the
   driver or warden killed), and `make driver-conformance`, with
   `DRIVER_CONFORMANCE_FLAGS="--base-image alpine:3.20 --skip shell"`, and `make
@@ -131,6 +134,30 @@ build with `dist/`'s driver, which leaves the two helper images on the machine:
    ./cmd/warden-driver-container`: `doctor` and a build are refused with `this
    container driver was built without its guest files` and its fix, and no
    container is made.
+
+A release's file, on `macos-finch` and `container-any`, from the artifact `release`
+of the dry run at the pushed head, downloaded as
+[`docs/releasing.md`](docs/releasing.md), "A dry run", says. `<file>` is
+`release/warden-driver-container-<os>-<arch>`, `.exe` on Windows, for the machine:
+
+1. For each of `finch`, `podman` and `docker`, `go tool driver-release check
+   release/registry-entry-<name>-<os>-<arch>.json <file>` passes and says that
+   `describe was run`. On a Mac this is what holds the entries made on Linux.
+2. Copied alone into an empty directory as `warden-driver-<rt>`, `<file>` passes `make
+   driver-conformance DRIVER=<it> DRIVER_CONFORMANCE_FLAGS="--tier static"`. For the
+   Mac's file this is the only run of the static tier.
+3. With that directory first on `PATH`: `driver list` shows it, version
+   `0.0.0-dryrun`, and `doctor --driver <rt>` ends with `ok`. A build with it fails
+   as it pulls `ghcr.io/buildwarden/holder@sha256:<digest>`, which no dry run
+   pushes; it builds no image in its place and leaves no container or network.
+4. A build with a helper image pulled by digest, as a release's are: `make build
+   VERSION=0.0.0-native HOLDER_IMAGE=<published> NETNS_IMAGE=<netns>`, `<netns>` as in
+   the one-file cases and `<published>` this image for both architectures, whose
+   program is the same as here:
+   `ghcr.io/buildwarden/holder@sha256:c0abf7ad061cc7f010650ac3dd39f0abc1e075b595ed6086f5e1f5de294245d3`
+   (buildwarden's v0.7.0-dev.10). The runtime's `image ls` has no `<published>`
+   before it. The build passes, with `warden inspect`, and a second one pulls
+   nothing. Then `make build` again, for the cases that follow.
 
 The names' cases, on each host but `macos-any`, once:
 

@@ -19,26 +19,51 @@ import (
 // BugURL is where the driver's defects are reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-container/issues/new"
 
-// requirements is the page that says how to get a driver's runtime.
-const requirements = "https://github.com/buildwarden/buildwarden-driver-container/blob/" +
-	"main/docs/guide.md#requirements"
+// requirements is the page that says how to get a driver's runtime: the guide, at
+// the tag of a released version, so that it says what that driver needs whatever
+// later ones do, and on main for a dev build.
+func requirements(version string) string {
+	ref := "main"
+	if version != devVersion {
+		ref = "v" + version
+	}
+	return "https://github.com/buildwarden/buildwarden-driver-container/blob/" + ref +
+		"/docs/guide.md#requirements"
+}
+
+// describeOn is what describe states of the driver name built for the
+// architecture goarch, whichever this one is: a container guest of that
+// architecture, and the runtime it needs. Nothing else that describe says depends
+// on the platform.
+func describeOn(name, goarch string) drivercmd.Describe {
+	return drivercmd.Describe{Name: name, Version: Version,
+		Vendor: "buildwarden", BugURL: BugURL,
+		Guests: []string{"container:linux/" + goarch},
+		External: &drivercmd.External{Executables: []string{name},
+			Instructions: requirements(Version)}}
+}
+
+// Statement is what describe states of the driver name built for the platform
+// goos and goarch, the members a registry's entry takes from it. A release needs
+// it for a file its machine cannot run (tools/statement).
+func Statement(name, goos, goarch string) (*drivercmd.Statement, error) {
+	ds := describeOn(name, goarch)
+	return ds.Statement(goos + "/" + goarch)
+}
 
 // Driver is the driver name, one of Names, as the kit runs it
 // (specs/driver-contract/v1.md): cmd/warden-driver-container's main gives it to
 // drivercmd.MainOf.
 func Driver(name string) *drivercmd.Driver {
 	rt := onRuntime(name)
+	ds := describeOn(name, runtime.GOARCH)
+	ds.Capabilities = drivercmd.Capabilities{Shell: true, Keep: "none",
+		Exited:         true,
+		ReservedRanges: []string{driver.ContainerBaseCIDR},
+		RelayShapes:    []string{relayEntry}}
+	ds.Settings = settings(name)
 	return &drivercmd.Driver{
-		Describe: drivercmd.Describe{Name: name, Version: Version,
-			Vendor: "buildwarden", BugURL: BugURL,
-			Guests: []string{"container:linux/" + runtime.GOARCH},
-			External: &drivercmd.External{Executables: []string{name},
-				Instructions: requirements},
-			Capabilities: drivercmd.Capabilities{Shell: true, Keep: "none",
-				Exited:         true,
-				ReservedRanges: []string{driver.ContainerBaseCIDR},
-				RelayShapes:    []string{relayEntry}},
-			Settings: settings(name)},
+		Describe:  ds,
 		Preflight: rt.preflight,
 		Run:       rt.run,
 		Reap:      rt.reap,
