@@ -28,6 +28,7 @@ require (
 )
 
 tool (
+	github.com/buildwarden/buildwarden/cmd/driver-release
 	github.com/buildwarden/buildwarden/cmd/warden
 	github.com/buildwarden/buildwarden/cmd/warden-io
 	github.com/buildwarden/buildwarden/conformance/driver/cmd/driver-conformance

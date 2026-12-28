@@ -41,9 +41,12 @@ import (
 	"github.com/buildwarden/buildwarden/relaycfg"
 )
 
-// Version is the driver binary's version, stamped at build time; "dev" for
-// a build from the source tree.
-var Version = "dev"
+// devVersion is the version of a driver that no release made.
+const devVersion = "dev"
+
+// Version is the driver binary's version, stamped at build time (make build's
+// VERSION); "dev" for a build from the source tree.
+var Version = devVersion
 
 // runner runs builds inside containers on one runtime, with network
 // isolation enforced by iptables.

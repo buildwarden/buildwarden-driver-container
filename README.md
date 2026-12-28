@@ -19,9 +19,9 @@ requests only, and reaches `main` in the program's landing merge.
 
 A file of the program is the driver it is named for: `warden-driver-finch`,
 `warden-driver-podman` or `warden-driver-docker`. For a build in a Linux container,
-`warden` runs the first of the three whose file and runtime it finds. To build and
-run them from this repository, with Go and a container runtime (finch, podman or
-docker):
+`warden` runs the first of the three whose file and runtime it finds. The guide has
+how to install [a release's](docs/guide.md#from-a-release). To build and run them
+from this repository, with Go and a container runtime (finch, podman or docker):
 
 ```sh
 make build    # dist/warden-driver-finch, -podman and -docker, with warden-io embedded

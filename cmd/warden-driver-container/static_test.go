@@ -124,7 +124,13 @@ func TestAnotherNameIsRefused(t *testing.T) {
 // makes the three; a link would need a privilege on Windows.
 func driverNamed(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(driverPath)
+	return copyNamed(t, driverPath, name)
+}
+
+// copyNamed is a copy of the program from under the name name, .exe on Windows.
+func copyNamed(t *testing.T, from, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(from)
 	if err != nil {
 		t.Fatal(err)
 	}

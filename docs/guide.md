@@ -31,15 +31,87 @@ never picks it by itself. This guide is not about it, except where it says so.
   - `docker`: [Docker](https://docs.docker.com/get-docker/)
 - Works on: macOS, Linux, Windows — any platform with a container runtime
 - Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
-- `warden` later than 0.7.0-dev.10: that one and any older one do not pick these
-  drivers by themselves, and do not know their old settings. `make warden` builds
-  one that matches ([Building from source](#building-from-source))
+- Access to `ghcr.io` for a release's two [helper images](#the-helper-images)
+- `warden` 0.7.0-dev.10 or later. That one runs these drivers when you name one, but
+  does not pick them by itself and does not know their old settings; a later one
+  does. `make warden` builds one that matches ([Building from
+  source](#building-from-source))
 
 No additional setup is needed beyond the container runtime. The
 driver is one file: `warden-io`, which it puts into every build container, is
 embedded in it. A release's driver can be copied anywhere by itself, under its own
 name; one built from source still needs its source tree for a helper image
 ([Building from source](#building-from-source)).
+
+### From a release
+
+It needs no Go. Take your host's file from the
+[releases](https://github.com/buildwarden/buildwarden-driver-container/releases), and
+the registry entry of the driver you want, which has the file's digest:
+
+| Host | `host` below |
+|---|---|
+| macOS on Apple silicon | `darwin-arm64` |
+| macOS on Intel | `darwin-amd64` |
+| Linux on x86-64 | `linux-amd64` |
+| Linux on arm64 | `linux-arm64` |
+| Windows on x86-64 | `windows-amd64` |
+
+On macOS and Linux, with `runtime` one of `finch`, `podman` and `docker`:
+
+```sh
+version=v1.0.0-dev.1
+host=darwin-arm64
+runtime=podman
+base=https://github.com/buildwarden/buildwarden-driver-container/releases/download/$version
+curl -fLO $base/warden-driver-container-$host
+curl -fLO $base/registry-entry-$runtime-$host.json
+grep "sha256:$(shasum -a 256 warden-driver-container-$host | cut -d' ' -f1)\"" registry-entry-$runtime-$host.json
+```
+
+The last line prints the entry's `location` when the file has the digest there,
+and nothing when it has not (`sha256sum` does as well as `shasum -a 256`). The
+digest shows that the file is the one released, not who made it: nothing is
+signed. Then save the file under the driver's name beside `warden`, or in a
+directory on `PATH`. For a second runtime, copy it again under that name:
+
+```sh
+chmod +x warden-driver-container-$host
+mv warden-driver-container-$host "$(dirname "$(command -v warden)")/warden-driver-$runtime"
+warden driver list
+warden doctor --driver $runtime
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$version = 'v1.0.0-dev.1'
+$runtime = 'podman'
+$base = "https://github.com/buildwarden/buildwarden-driver-container/releases/download/$version"
+curl.exe -fLO "$base/warden-driver-container-windows-amd64.exe"
+curl.exe -fLO "$base/registry-entry-$runtime-windows-amd64.json"
+$sum = (Get-FileHash warden-driver-container-windows-amd64.exe).Hash.ToLower()
+Select-String -SimpleMatch "sha256:$sum" "registry-entry-$runtime-windows-amd64.json"
+```
+
+`Select-String` prints the `location` line when the digest is right. Then save the
+file as `warden-driver-podman.exe`, or the name of your runtime, beside `warden.exe`
+or in a directory on `PATH`.
+
+A Mac refuses to run the file when a browser downloaded it, as it is not
+notarized. One that `curl` downloaded runs. No build has been run on an Intel Mac.
+
+### The helper images
+
+A release's driver runs two images besides the relay's: the namespace holder,
+`ghcr.io/buildwarden/holder`, and the network isolation sidecar,
+`ghcr.io/buildwarden/netns`. It names each by digest and takes no other, so the
+images are always those its release published. The first build pulls them, for the
+machine's architecture, and the runtime keeps them. The sidecar holds programs of
+Alpine Linux; each release's page has their licences and their source. A driver
+[built from source](#building-from-source) names none and makes both.
+
+### A larger VM
 
 Heavy builds (PyTorch, for example) need a larger runtime VM on macOS. For Finch,
 in `~/.finch/finch.yaml`:
@@ -500,7 +572,7 @@ In this repository (`EXE` is `.exe` on Windows):
 
 | Command | What it does |
 |---|---|
-| `make build` | `make assets`, then `dist/warden-driver-finch$(EXE)`, `-podman` and `-docker`, the same bytes, version `dev`, with that file embedded; removes a `dist/warden-driver-container$(EXE)` that an earlier build left |
+| `make build` | `make assets`, then `dist/warden-driver-finch$(EXE)`, `-podman` and `-docker`, the same bytes, version `dev`, with that file embedded, without cgo; `GOOS` and `GOARCH` in the environment build it for another host; removes a `dist/warden-driver-container$(EXE)` that an earlier build left |
 | `make assets` | the driver's guest file: `warden-io` for Linux, from the BuildWarden version `go.mod` pins, in `internal/container/guestfiles/`, untracked |
 | `make test-assets` | checks what the driver embeds, after `make build` |
 | `make warden` | `dist/warden$(EXE)`, built without cgo from the BuildWarden version `go.mod` pins |
@@ -521,10 +593,11 @@ refuses every build and `doctor`:
   To fix: build it with 'make build' in buildwarden-driver-container, which embeds them
 ```
 
-No target sets a version: every build is `dev`. The [relay](#the-relay) is a
-release's in every driver. The two helper images, the namespace holder and the
-network isolation sidecar, are images a release publishes and its driver names
-by digest. A driver built here names none, and makes both: from its embedded
+A build is version `dev` unless `make build` is given `VERSION`, `HOLDER_IMAGE` and
+`NETNS_IMAGE`, together, as [a release](releasing.md) gives them. The
+[relay](#the-relay) is a release's in every driver. The two [helper
+images](#the-helper-images) are images a release publishes and its driver names
+by digest. A driver built without them makes both: from its embedded
 Containerfiles, tagged by content hash, with the holder's program compiled from
 `cmd/warden-pause`, for Linux on the host's architecture, without cgo. It
 compiles that in the source
