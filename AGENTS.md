@@ -76,8 +76,8 @@ container:linux` with `--dockerfile <file>`, or with `--script <file> --image
 `docker`; a build names it unless a case says otherwise. Every case takes its
 base image from `public.ecr.aws/docker/library`, Amazon's copy of Docker Hub's own
 images: each build pulls its image again, and Docker Hub allows an address 100
-anonymous pulls an hour, which one round uses up. The evidence keeps
-`driver list`, `driver which --guest container:linux --json` and each
+anonymous pulls an hour, which one round uses up. CI stays on
+Docker Hub. The evidence keeps `driver list`, `driver which --guest container:linux --json` and each
 `driver.json`.
 
 - **`macos-finch`**: finch with its VM running (the profile's check). The

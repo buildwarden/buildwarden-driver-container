@@ -44,6 +44,8 @@ var (
 		strings.Join(container.Names, ", "))
 	outFlag = flag.String("out", "", "the evidence directory "+
 		"(default dist/build-link/<UTC time>)")
+	imagesFlag = flag.String("images", "public.ecr.aws/docker/library", "where the "+
+		"builds' base images are pulled from: Docker Hub's official images, or a copy")
 )
 
 // allowSkip is the variable naming the cases a run may skip: CI's job sets
@@ -321,10 +323,11 @@ func expect(got map[string]string, want map[string][]string) []string {
 	return problems
 }
 
-// base is Docker Hub's own alpine, from Amazon's copy: each build pulls its
-// image again, and Docker Hub allows an address 100 anonymous pulls an hour,
-// which one round of the native cases uses up.
-const base = "public.ecr.aws/docker/library/alpine:3.20"
+// image is one of Docker Hub's official images, from where -images says.
+func image(name string) string { return *imagesFlag + "/" + name }
+
+// base is the base image of every build but case 3's.
+func base() string { return image("alpine:3.20") }
 
 // caseDoctor: doctor names the runtime and each part of the build link.
 func (r *run) caseDoctor() {
@@ -347,7 +350,7 @@ func (r *run) caseDoctor() {
 func (r *run) case1() {
 	targets := []string{"fetch:https://example.com/", "fetch:http://example.com/",
 		"resolve:example.com", "fetch:http://artifacts/ca.pem"}
-	res := r.build("1-relay-answers", r.warden, nil, base, append([]string{"check"},
+	res := r.build("1-relay-answers", r.warden, nil, base(), append([]string{"check"},
 		targets...)...)
 	problems := expect(probeLines(res.out), map[string][]string{
 		targets[0]: {"status-200"}, targets[1]: {"status-200"}, targets[2]: {"resolved"},
@@ -459,7 +462,7 @@ func (r *run) case2() {
 		targets = append(targets, k)
 	}
 	slices.Sort(targets)
-	res := r.build("2-nothing-else", r.warden, nil, base, append([]string{"check"},
+	res := r.build("2-nothing-else", r.warden, nil, base(), append([]string{"check"},
 		targets...)...)
 	stop()
 	problems := expect(probeLines(res.out), want)
@@ -480,7 +483,7 @@ func (r *run) case2() {
 // teardown.
 func (r *run) holdBuild(name string) (map[string]string, func(), error) {
 	cf := filepath.Join(r.ctx, name+".Containerfile")
-	body := "FROM " + base + "\nCOPY probe /probe\nRUN chmod 0755 /probe && /probe hold 600\n"
+	body := "FROM " + base() + "\nCOPY probe /probe\nRUN chmod 0755 /probe && /probe hold 600\n"
 	if err := os.WriteFile(cf, []byte(body), 0o644); err != nil {
 		return nil, nil, err
 	}
@@ -531,7 +534,7 @@ func (r *run) holdBuild(name string) (map[string]string, func(), error) {
 // case3: nothing of an earlier build is visible: one build writes markers,
 // the next build of the same base image, on the same block, finds none.
 func (r *run) case3() {
-	img := "public.ecr.aws/docker/library/redis:7-alpine" // VOLUME /data
+	img := image("redis:7-alpine") // VOLUME /data
 	w := r.build("3-writes", r.warden, nil, img, "write", "first")
 	l := r.build("3-looks", r.warden, nil, img, "look")
 	got := probeLines(l.out)
@@ -575,7 +578,7 @@ func (r *run) noIPv6Network(fault string) string {
 		n); res.code != 0 {
 		return "the runtime makes no IPv6 network here"
 	}
-	res := r.command("4-ipv6-network", nil, r.rt, "run", "--rm", "--network", n, base, "true")
+	res := r.command("4-ipv6-network", nil, r.rt, "run", "--rm", "--network", n, base(), "true")
 	if res.code != 0 {
 		return "the runtime runs no container on an IPv6 network here"
 	}
@@ -591,7 +594,7 @@ func (r *run) case4() {
 			r.report(name, "a broken "+f.part+" refuses the build", nil, why)
 			continue
 		}
-		res := r.build(name, r.fault, []string{"WARDEN_BUILDLINK_FAULT=" + f.fault}, base,
+		res := r.build(name, r.fault, []string{"WARDEN_BUILDLINK_FAULT=" + f.fault}, base(),
 			"info")
 		if strings.Contains(res.out, "this kernel has no IPv6") ||
 			strings.Contains(res.out, "no such sysctl: net.ipv6") {
@@ -646,7 +649,7 @@ func (r *run) remoteEngine() {
 	}
 	out := filepath.Join(r.out, "4-engine-output")
 	cf := filepath.Join(r.ctx, "4-engine.Containerfile")
-	if err := os.WriteFile(cf, []byte("FROM "+base+"\nRUN true\n"), 0o644); err != nil {
+	if err := os.WriteFile(cf, []byte("FROM "+base()+"\nRUN true\n"), 0o644); err != nil {
 		r.report("4-engine", "a remote engine refuses the build",
 			[]string{err.Error()}, "")
 		return
@@ -679,7 +682,7 @@ func (r *run) shellCase(id, what string, targets []string, want map[string][]str
 		return
 	}
 	cf := filepath.Join(r.ctx, id+".Containerfile")
-	file := []byte("FROM " + base + "\nCOPY probe /probe\n")
+	file := []byte("FROM " + base() + "\nCOPY probe /probe\n")
 	if err := os.WriteFile(cf, file, 0o644); err != nil {
 		r.report(id, what, []string{err.Error()}, "")
 		return
