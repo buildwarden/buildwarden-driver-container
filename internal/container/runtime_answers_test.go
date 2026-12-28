@@ -54,8 +54,11 @@ func writeRuntime(t *testing.T, dir, name string, r reply) {
 			emptyServer: "echo.\r\nexit 0",
 			slow:        ping + "3 127.0.0.1 >nul\r\necho " + up + "\r\nexit 0",
 		}[r]
+		// A timeout kills cmd.exe but not ping, its child, and Windows deletes
+		// no directory that is a process's working directory: ping runs in
+		// SystemRoot, not in the test's temporary directory.
 		script := "@echo off\r\nif not \"%*\"==\"" + query + "\" exit 2\r\n" +
-			body + "\r\n"
+			"cd /d \"%SystemRoot%\"\r\n" + body + "\r\n"
 		if err := os.WriteFile(filepath.Join(dir, name+".cmd"), []byte(script),
 			0o755); err != nil {
 			t.Fatal(err)
