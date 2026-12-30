@@ -177,9 +177,9 @@ watch:
 
 `clean` keeps a build whose lock is held, or whose waiter, `<runtime> container
 wait warden-build-<id>` in one `ps -A -ww -o pid=,ppid=,args=` listing, runs
-under a live `warden-driver-finch`, `-podman`, `-docker` or `-container` (the old
-copy of the driver, which can share the runtime). A waiter whose driver was killed is
-orphaned and keeps nothing; no other process that names the build counts. With
+under a live `warden-driver-finch`, `-podman`, `-docker` or `-container` (the driver
+before it became three, which an older `warden` can run on the same runtime). A
+waiter whose driver was killed is orphaned and keeps nothing; no other process that names the build counts. With
 no `ps` (Windows), only the locks keep a build.
 
 The image's own `ENTRYPOINT` never runs, and nothing from the image exists

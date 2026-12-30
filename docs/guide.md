@@ -16,10 +16,10 @@ init container applies the rules of the build's and the relay's network
 namespaces. Each build checks its [build link](#the-build-link) before it
 starts.
 
-The releases of BuildWarden still have an older container driver,
-`warden-driver-container`, from before it became these three. This guide calls it
-the old copy. `--driver container` runs it, with its own settings, and `warden`
-never picks it by itself. This guide is not about it, except where it says so.
+`container` was one driver before it became these three. `warden` later than
+v0.7.0-dev.10 refuses that name wherever a driver is named, and says to name one of
+the three. Its releases up to that one come with a file of the old driver,
+`warden-driver-container`, which this guide is not about.
 
 ## Requirements
 
@@ -33,9 +33,10 @@ never picks it by itself. This guide is not about it, except where it says so.
 - Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
 - Access to `ghcr.io` for a release's two [helper images](#the-helper-images)
 - `warden` 0.7.0-dev.10 or later. That one runs these drivers when you name one, but
-  does not pick them by itself and does not know their old settings; a later one
-  does. `make warden` builds one that matches ([Building from
-  source](#building-from-source))
+  does not download or pick one by itself, and passes over `WARDEN_CTR_CLI` and
+  `[driver.container]`, which only [the old
+  driver](#settings-of-the-old-container-driver) read, in silence; a later one does
+  the first two and refuses such a setting
 
 No additional setup is needed beyond the container runtime. The
 driver is one file: `warden-io`, which it puts into every build container, is
@@ -43,9 +44,33 @@ embedded in it. A release's driver can be copied anywhere by itself, under its o
 name; one built from source still needs its source tree for a helper image
 ([Building from source](#building-from-source)).
 
+### Installing a driver
+
+A `warden` later than v0.7.0-dev.10 downloads the driver a build needs and does not
+find, from [BuildWarden's driver registry](https://buildwarden.github.io/buildwarden/guide/configuration.html#driver-registries).
+For a container guest with no driver named, that is the first of `finch`, `podman`
+and `docker` whose program is on `PATH`. To install one ahead of that:
+
+```sh
+warden driver install podman
+warden driver list               # podman: installed
+warden doctor --driver podman
+```
+
+v0.7.0-dev.10 downloads no driver by itself and knows no registry, so name
+BuildWarden's in the first of these commands, and name the driver in each build, as
+`--driver podman`:
+
+```sh
+WARDEN_REGISTRIES=https://buildwarden.github.io/buildwarden-registry warden driver install podman
+```
+
+In PowerShell, set the variable first: `$env:WARDEN_REGISTRIES =
+'https://buildwarden.github.io/buildwarden-registry'`.
+
 ### From a release
 
-It needs no Go. Take your host's file from the
+By hand, with no Go, take your host's file from the
 [releases](https://github.com/buildwarden/buildwarden-driver-container/releases), and
 the registry entry of the driver you want, which has the file's digest:
 
@@ -73,7 +98,8 @@ The last line prints the entry's `location` when the file has the digest there,
 and nothing when it has not (`sha256sum` does as well as `shasum -a 256`). The
 digest shows that the file is the one released, not who made it: nothing is
 signed. Then save the file under the driver's name beside `warden`, or in a
-directory on `PATH`. For a second runtime, copy it again under that name:
+directory on `PATH`. `warden` looks on `PATH` first, then among the drivers it
+installed, then beside itself. For a second runtime, copy it again under that name:
 
 ```sh
 chmod +x warden-driver-container-$host
@@ -227,9 +253,19 @@ pulled:
 
 So a tag that was moved to another image is not noticed while the runtime
 has the old one: name a version or a digest. An image that cannot be pulled
-stops the build, and nothing else is tried. An image of BuildWarden's earlier
-relay, `ghcr.io/buildwarden/relay` among them, does not take these arguments
-and is not supported.
+stops the build, and nothing else is tried.
+
+Each relay release from v1.0.0-dev.1 on publishes its image, for both architectures,
+as `ghcr.io/buildwarden/relay` under the release's own tag:
+
+```toml
+[driver.podman]
+relay_image = "ghcr.io/buildwarden/relay:v1.0.0-dev.1"
+```
+
+The other tags of that package, `latest` and those that start with `v0`, are
+BuildWarden's earlier relay, which does not take these arguments and is not
+supported.
 
 ### How the relay runs
 
@@ -368,6 +404,9 @@ on a host.
 
 ## Examples
 
+With `warden` v0.7.0-dev.10, name the driver, as `--driver podman`, in place of
+`--guest container:linux`: that version runs its old container driver for the guest.
+
 Build a Dockerfile, with the current directory as its context:
 ```sh
 warden build --guest container:linux --dockerfile Dockerfile
@@ -406,8 +445,10 @@ warden build --driver podman --dockerfile Dockerfile
 warden build --guest container:linux --dockerfile Dockerfile
 ```
 
-The second uses the first of `finch`, `podman` and `docker` whose driver and
-program are both installed, and says which:
+The second needs a `warden` later than v0.7.0-dev.10. It uses the first of `finch`,
+`podman` and `docker` whose driver and program are both installed, or with no driver
+installed [downloads](#installing-a-driver) the first whose program is, and says
+which:
 
 ```text
 [warden] driver: finch for container:linux/arm64 (driver: first that fits; guest: --guest)
@@ -473,18 +514,18 @@ container runtime: podman
 
 finch's VM is the exception to both: see [finch's VM](#finchs-vm).
 
-### Settings of the old copy
+### Settings of the old container driver
 
-The old copy chose its runtime itself, or by `--runtime`, `WARDEN_CTR_CLI` or
-`[driver.container] cli`, and read the table `[driver.container]`. These drivers
-read none of that. With one of them, `warden` refuses a setting of the old copy
-that is still set, and says what to write in its place:
+The driver `container` chose its runtime itself, or by `--runtime`, `WARDEN_CTR_CLI`
+or `[driver.container] cli`, and read the table `[driver.container]`. These drivers
+read none of that. With one of them, a `warden` later than v0.7.0-dev.10 refuses
+such a setting that is still set, and says what to write in its place:
 
 ```
 [warden] ERROR: podman does not read the settings of the old container driver:
   WARDEN_CTR_CLI: unset it, and name the runtime as the driver, as --driver docker
   [driver.container] relay_image in /src/app/warden.toml: write it as [driver.podman] relay_image
-  To fix: change each as its line says, or run the old copy with --driver container
+  To fix: change each as its line says
 ```
 
 [Settings of the old container
@@ -495,14 +536,11 @@ start_vm`.
 ### Cleaning up
 
 `warden clean` cleans the runtime of the driver it runs: `warden clean --driver
-podman` removes what container builds left in Podman. It leaves the builds that
-are still running, those of the old copy on the same runtime included.
-
-The old copy's own `clean` knows the running builds of the user who runs it, and
-those of other users only when the old copy runs them. On a runtime that several
-users share, `warden clean --driver container` can therefore remove another
-user's running build of `finch`, `podman` or `docker`. Clean such a runtime with
-the driver named for it.
+podman` removes what container builds left in Podman, those of the old driver
+`container` included. It leaves the builds that are still running, whichever of the
+four runs them. With `warden` v0.7.0-dev.10 or older, never clean a runtime that
+several users share by `--driver container`: that can remove another user's running
+build of `finch`, `podman` or `docker`.
 
 ### finch's VM
 

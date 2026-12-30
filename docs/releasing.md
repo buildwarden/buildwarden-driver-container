@@ -35,8 +35,9 @@ linux/arm64, under the release's own tag:
 | `ghcr.io/buildwarden/netns:v<version>` | The network isolation sidecar: Alpine with iptables and nftables |
 
 The drivers name both by digest and never by tag. The packages are older than this
-repository's releases: `buildwarden/buildwarden` pushes the images of its old copy
-of the driver there, under its own `v0` tags, and no release here has a `v0` tag.
+repository's releases: up to v0.7.0-dev.10, `buildwarden/buildwarden` pushed the
+images of the driver `container` there, under its own `v0` tags, and no release here
+has a `v0` tag.
 
 The images are built first, but pushed last. Their digests are known without a
 push, so the drivers are built with them, and each is tried before anything is
