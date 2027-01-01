@@ -3,14 +3,13 @@ module github.com/buildwarden/buildwarden-driver-container
 go 1.26.3
 
 require (
-	github.com/buildwarden/buildwarden v0.7.0-dev.10.0.20261228052832-66397fb5daac
+	github.com/buildwarden/buildwarden v0.7.0-dev.11
 	github.com/fxamacker/cbor/v2 v2.9.3
 	github.com/lesiw/ctrctl v0.5.0
 )
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect

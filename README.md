@@ -19,7 +19,7 @@ requests only, and reaches `main` in the program's landing merge.
 
 A file of the program is the driver it is named for: `warden-driver-finch`,
 `warden-driver-podman` or `warden-driver-docker`. For a build in a Linux container,
-`warden` later than v0.7.0-dev.10 runs the first of the three whose file and runtime
+`warden` v0.7.0-dev.11 or later runs the first of the three whose file and runtime
 it finds, and downloads a driver when it finds none; `warden driver install podman`
 installs one at any time, and with v0.7.0-dev.10 must also be told the registry
 ([Installing a driver](docs/guide.md#installing-a-driver)). To build and run them
