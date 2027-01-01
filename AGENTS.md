@@ -9,7 +9,7 @@ componentization program. It holds `finch`, `podman` and `docker`, one driver
 for each container runtime: one program, `cmd/warden-driver-container`, that is
 the driver its file is named for, speaking the driver contract
 (seam 9), built on the kit, the packages of `github.com/buildwarden/buildwarden`
-it imports at the commit `go.mod` pins.
+it imports at the release `go.mod` pins.
 
 ## Where things are
 
@@ -38,8 +38,8 @@ it imports at the commit `go.mod` pins.
   included, a build that names no driver and must use `podman`, and `make test-assets` after
   `make build`. A pull request labelled `release` also gets a dry run of the
   release, which on Linux builds with the release's own file and images.
-- The kit pin is one commit of `buildwarden/buildwarden`, moved by one
-  ordinary change: `go get github.com/buildwarden/buildwarden@<commit>`, then
+- The kit pin is one release of `buildwarden/buildwarden`, moved by one
+  ordinary change: `go get github.com/buildwarden/buildwarden@<version>`, then
   `make tidy`. `go.mod` names the executor, `warden` and
   `driver-conformance` as tools, so all of them build at that pin. A package
   the driver needs that the kit does not export is a change to

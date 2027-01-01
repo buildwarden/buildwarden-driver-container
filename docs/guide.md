@@ -16,9 +16,9 @@ init container applies the rules of the build's and the relay's network
 namespaces. Each build checks its [build link](#the-build-link) before it
 starts.
 
-`container` was one driver before it became these three. `warden` later than
-v0.7.0-dev.10 refuses that name wherever a driver is named, and says to name one of
-the three. Its releases up to that one come with a file of the old driver,
+`container` was one driver before it became these three. From v0.7.0-dev.11 on,
+`warden` refuses that name wherever a driver is named, and says to name one of
+the three. Its releases before that one come with a file of the old driver,
 `warden-driver-container`, which this guide is not about.
 
 ## Requirements
@@ -32,10 +32,10 @@ the three. Its releases up to that one come with a file of the old driver,
 - Works on: macOS, Linux, Windows — any platform with a container runtime
 - Access to GitHub for the [relay](#the-relay)'s release, or a mirror of it
 - Access to `ghcr.io` for a release's two [helper images](#the-helper-images)
-- `warden` 0.7.0-dev.10 or later. That one runs these drivers when you name one, but
+- `warden` v0.7.0-dev.10 or later. That one runs these drivers when you name one, but
   does not download or pick one by itself, and passes over `WARDEN_CTR_CLI` and
   `[driver.container]`, which only [the old
-  driver](#settings-of-the-old-container-driver) read, in silence; a later one does
+  driver](#settings-of-the-old-container-driver) read, in silence; v0.7.0-dev.11 does
   the first two and refuses such a setting
 
 No additional setup is needed beyond the container runtime. The
@@ -46,7 +46,7 @@ name; one built from source still needs its source tree for a helper image
 
 ### Installing a driver
 
-A `warden` later than v0.7.0-dev.10 downloads the driver a build needs and does not
+From v0.7.0-dev.11 on, `warden` downloads the driver a build needs and does not
 find, from [BuildWarden's driver registry](https://buildwarden.github.io/buildwarden/guide/configuration.html#driver-registries).
 For a container guest with no driver named, that is the first of `finch`, `podman`
 and `docker` whose program is on `PATH`. To install one ahead of that:
@@ -85,7 +85,7 @@ the registry entry of the driver you want, which has the file's digest:
 On macOS and Linux, with `runtime` one of `finch`, `podman` and `docker`:
 
 ```sh
-version=v1.0.0-dev.1
+version=v1.0.0-dev.2
 host=darwin-arm64
 runtime=podman
 base=https://github.com/buildwarden/buildwarden-driver-container/releases/download/$version
@@ -111,7 +111,7 @@ warden doctor --driver $runtime
 On Windows, in PowerShell:
 
 ```powershell
-$version = 'v1.0.0-dev.1'
+$version = 'v1.0.0-dev.2'
 $runtime = 'podman'
 $base = "https://github.com/buildwarden/buildwarden-driver-container/releases/download/$version"
 curl.exe -fLO "$base/warden-driver-container-windows-amd64.exe"
@@ -167,13 +167,13 @@ The relay is a program of its own,
 [buildwarden/buildwarden-relay](https://github.com/buildwarden/buildwarden-relay),
 and the driver runs a release of it. With nothing set, that is the one this
 version of the driver pins,
-`https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/`.
+`https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.2/`.
 The first build downloads its Linux binary for this machine's architecture
 and makes a small image of it, which holds the binary and nothing else:
 
 ```text
-[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
-[warden] Building relay image: warden-relay-image:b667ff127ed41887db27f63dfa1e117fc6c189c9b165dd93f25cec0d7aaefc97
+[warden] Downloading relay 1.0.0-dev.2 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.2/
+[warden] Building relay image: warden-relay-image:7a049bd60174cd5ed9f7ec349ddfaf2e5c5862b38bc288b3ec94878cf44a47d4
 ```
 
 Later builds use both again and print neither line; each still reads the
@@ -185,7 +185,10 @@ clean` leaves it, and the runtime's own `image rm` removes it.
 This release takes `[relay] trailing_download_timeout_seconds`, how long the
 relay waits, when a build completes, for downloads still running
 ([Configuration](https://buildwarden.github.io/buildwarden/guide/configuration.html#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
-With an older one in `relay_source`, a build that sets it stops at the claim.
+With the binary of one older than 1.0.0-dev.1 in `relay_source`, a build that sets
+it stops at the claim. A whole release that old is refused in every build, as the
+driver reads its manifest: that names a mode, `host`, which a relay's release no
+longer has.
 
 ### Another release, a mirror, or your own relay
 
@@ -195,7 +198,7 @@ the release comes from, what is taken of it and what is checked:
 
 ```toml
 [driver.podman]
-relay_source = "https://mirror.example/relay/v0.4.0/"
+relay_source = "https://mirror.example/relay/v1.0.0-dev.2/"
 relay_verify = "manifest"
 ```
 
@@ -260,7 +263,7 @@ as `ghcr.io/buildwarden/relay` under the release's own tag:
 
 ```toml
 [driver.podman]
-relay_image = "ghcr.io/buildwarden/relay:v1.0.0-dev.1"
+relay_image = "ghcr.io/buildwarden/relay:v1.0.0-dev.2"
 ```
 
 The other tags of that package, `latest` and those that start with `v0`, are
@@ -445,7 +448,7 @@ warden build --driver podman --dockerfile Dockerfile
 warden build --guest container:linux --dockerfile Dockerfile
 ```
 
-The second needs a `warden` later than v0.7.0-dev.10. It uses the first of `finch`,
+The second needs `warden` v0.7.0-dev.11 or later. It uses the first of `finch`,
 `podman` and `docker` whose driver and program are both installed, or with no driver
 installed [downloads](#installing-a-driver) the first whose program is, and says
 which:
@@ -518,7 +521,7 @@ finch's VM is the exception to both: see [finch's VM](#finchs-vm).
 
 The driver `container` chose its runtime itself, or by `--runtime`, `WARDEN_CTR_CLI`
 or `[driver.container] cli`, and read the table `[driver.container]`. These drivers
-read none of that. With one of them, a `warden` later than v0.7.0-dev.10 refuses
+read none of that. With one of them, `warden` v0.7.0-dev.11 or later refuses
 such a setting that is still set, and says what to write in its place:
 
 ```
@@ -650,8 +653,8 @@ builds anything, naming what it was building:
   To fix: run 'make build' in the container driver's source tree (buildwarden/buildwarden-driver-container) and use a driver of its dist
 ```
 
-The BuildWarden version is one commit, moved by one change:
-`go get github.com/buildwarden/buildwarden@<commit>`, then `make tidy`.
+The BuildWarden version is one release, moved by one change:
+`go get github.com/buildwarden/buildwarden@<version>`, then `make tidy`.
 
 ## Reporting a defect
 

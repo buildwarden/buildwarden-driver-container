@@ -337,7 +337,7 @@ jobs:
           | Linux on arm64 | \`warden-driver-container-linux-arm64\` | The driver contract's static checks, and builds with podman, on this file |
           | Windows on x86-64 | \`warden-driver-container-windows-amd64.exe\` | The driver contract's static checks, on this file. It has no code signature |
 
-          It needs that runtime, and \`warden\` v0.7.0-dev.10 or later. That version runs the driver you name, as \`--driver podman\`; only a later one also picks one by itself. To install the podman driver on macOS or Linux, with \`<host>\` as in the file's name:
+          It needs that runtime, and \`warden\` v0.7.0-dev.10 or later. That version runs the driver you name, as \`--driver podman\`; v0.7.0-dev.11 and later also pick one by themselves. To install the podman driver on macOS or Linux, with \`<host>\` as in the file's name:
 
           \`\`\`sh
           host=<host>
