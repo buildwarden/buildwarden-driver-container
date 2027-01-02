@@ -1,0 +1,166 @@
+package container
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/buildwarden/buildwarden/driver"
+	"github.com/buildwarden/buildwarden/driver/drivercmd"
+)
+
+// dockerOnPath installs a docker CLI, a POSIX shell script on a PATH of its
+// own, whose body is cases, a case statement over "$1 $2"; every
+// invocation's arguments are appended to the returned log.
+func dockerOnPath(t *testing.T, cases string) (log string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake runtime is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	log = filepath.Join(t.TempDir(), "calls")
+	writeScript(t, filepath.Join(dir, "docker"), "#!/bin/sh\necho \"$*\" >> '"+log+
+		"'\ncase \"$1 $2\" in\n"+cases+"\nesac\n")
+	t.Setenv("PATH", dir)
+	t.Setenv("WARDEN_RELAY_IMAGE", "")
+	return log
+}
+
+// dockerAnswers is the case that answers the version query, as a docker
+// whose daemon is up does.
+const dockerAnswers = `"version --format") echo 27.3.1 ;;`
+
+// runtimeWithBuilds answers the version query, and the listings with two
+// builds' containers and networks: k3v9x2ab's and live1234's. It has the
+// images of a driver that built a relay for each build, and a wrapped relay,
+// which stay: no command removes an image.
+const runtimeWithBuilds = dockerAnswers + `
+"container ls") printf 'warden-build-k3v9x2ab\nwarden-relay-k3v9x2ab\n` +
+	`warden-holder-k3v9x2ab\nwarden-build-live1234\nother\n' ;;
+"network ls") printf 'bridge\nwarden-k3v9x2ab\nwarden-live1234\n' ;;
+"image ls") printf 'warden-relay:k3v9x2ab\nwarden-relay-image:0123456789abcdef\nalpine:latest\n' ;;`
+
+// calls are the log's lines that remove something.
+func removals(t *testing.T, log string) string {
+	t.Helper()
+	data, _ := os.ReadFile(log)
+	var out []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if strings.Contains(l, " rm ") || strings.HasPrefix(l, "rm ") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// callContainer calls command of the driver name through the kit.
+func callContainer(t *testing.T, name, command string, req *drivercmd.Request) (
+	*drivercmd.Result, string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	req.Streams = drivercmd.Streams{Stdin: strings.NewReader(""), Stdout: &out,
+		Stderr: &out}
+	res, err := drivercmd.Call(context.Background(), Driver(name), command, req, nil)
+	return res, out.String(), err
+}
+
+// reap removes one build's containers, network and work directories on the
+// driver's runtime, and nothing of another build. It needs the build's ID alone:
+// the driver writes no state file, and the build's config file may be gone
+// (DRV-24, DRV-C10).
+func TestReap(t *testing.T) {
+	log := dockerOnPath(t, runtimeWithBuilds)
+	tmp := t.TempDir()
+	work := filepath.Join(tmp, "warden-container-k3v9x2ab-123")
+	other := filepath.Join(tmp, "warden-container-live1234-456")
+	for _, d := range []string{work, other} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, out, err := callContainer(t, "docker", drivercmd.CmdReap,
+		&drivercmd.Request{Contract: 1, BuildID: "k3v9x2ab", TempDir: tmp,
+			StateFile:  filepath.Join(t.TempDir(), "none.state"),
+			ConfigFile: filepath.Join(t.TempDir(), "gone.toml")})
+	if err != nil {
+		t.Fatalf("reap: %v\n%s", err, out)
+	}
+	// Three containers, a network and a work directory: a build makes no
+	// image of its own any more, so none is removed with it.
+	if res.Removed != 5 {
+		t.Errorf("removed %d, want 5:\n%s", res.Removed, out)
+	}
+	got := removals(t, log)
+	for _, want := range []string{"warden-build-k3v9x2ab", "warden-relay-k3v9x2ab",
+		"warden-holder-k3v9x2ab", "network rm warden-k3v9x2ab"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reap did not remove %s:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "live1234") {
+		t.Errorf("reap removed another build's:\n%s", got)
+	}
+	if strings.Contains(got, "image") {
+		t.Errorf("reap removed an image:\n%s", got)
+	}
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Errorf("the work directory is left: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another build's work directory: %v", err)
+	}
+}
+
+// A runtime that does not answer is reap's error, exit 1 with the fix,
+// never nothing to remove (DRV-24).
+func TestReapRuntimeNotAnswering(t *testing.T) {
+	dockerOnPath(t, `*) exit 1 ;;`)
+	_, _, err := callContainer(t, "docker", drivercmd.CmdReap,
+		&drivercmd.Request{Contract: 1, BuildID: "k3v9x2ab",
+			StateFile: filepath.Join(t.TempDir(), "none.state")})
+	var fe *driver.FixableError
+	if !errors.As(err, &fe) || !strings.Contains(fe.Msg, "docker") ||
+		!strings.Contains(fe.Fix, "start Docker") {
+		t.Errorf("reap = %v, want the runtime's fixable error", err)
+	}
+}
+
+// clean removes the leftovers of every build that is neither in keep_ids
+// nor waited on by a live driver's waiter, and keeps the others (DRV-27, DRV-58).
+func TestCleanKeepsTheLiveBuilds(t *testing.T) {
+	log := dockerOnPath(t, runtimeWithBuilds)
+	// A temporary directory of the test's own: in the system's, clean would
+	// remove, and count, the work directories of the host's real builds.
+	res, out, err := callContainer(t, "docker", drivercmd.CmdClean,
+		&drivercmd.Request{Contract: 1, TempDir: t.TempDir(), KeepIDs: []string{"live1234"}})
+	if err != nil {
+		t.Fatalf("clean: %v\n%s", err, out)
+	}
+	got := removals(t, log)
+	// Three containers and a network, and no image, as in reap.
+	if res.Removed != 4 || strings.Contains(got, "live1234") ||
+		strings.Contains(got, "image") ||
+		!strings.Contains(got, "warden-build-k3v9x2ab") {
+		t.Errorf("removed %d:\n%s\n%s", res.Removed, got, out)
+	}
+	if !strings.Contains(out, "Removing container: warden-build-k3v9x2ab") {
+		t.Errorf("no Removing line on stderr:\n%s", out)
+	}
+}
+
+// doctor names the driver's runtime and reports each part of the build
+// link, and leaves ok to warden (DRV-25, DRV-82).
+func TestDoctorNamesTheRuntime(t *testing.T) {
+	dockerOnPath(t, dockerAnswers)
+	res, out, err := callContainer(t, "docker", drivercmd.CmdDoctor,
+		&drivercmd.Request{Contract: 1})
+	want := "container runtime: docker\n" + linkLines("unix:///var/run/docker.sock")
+	if err != nil || res.Blocked || out != want {
+		t.Errorf("doctor = %+v, %v:\n%q", res, err, out)
+	}
+}

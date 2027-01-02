@@ -1,0 +1,35 @@
+## iptables-legacy
+## ip6tables-legacy
+## nft
+table ip6 filter {
+	chain INPUT {
+		type filter hook input priority filter; policy drop;
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy drop;
+	}
+
+	chain OUTPUT {
+		type filter hook output priority filter; policy drop;
+	}
+}
+table ip filter {
+	chain OUTPUT {
+		type filter hook output priority filter; policy accept;
+		oifname "lo" counter accept
+		xt match "conntrack" counter accept
+		ip daddr 100.64.87.9 udp dport 53 counter accept
+		ip daddr 100.64.87.9 tcp dport 53 counter accept
+		ip daddr 0.0.0.0/8 counter drop
+		ip daddr 10.0.0.0/8 counter drop
+		ip daddr 127.0.0.0/8 counter drop
+		ip daddr 169.254.0.0/16 counter drop
+		ip daddr 172.16.0.0/12 counter drop
+		ip daddr 192.168.0.0/16 counter drop
+		ip daddr 224.0.0.0/24 counter drop
+		ip daddr 100.100.100.200 counter drop
+		ip daddr 100.64.87.0/24 counter drop
+	}
+}
+## ipv6

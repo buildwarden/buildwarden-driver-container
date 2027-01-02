@@ -1,0 +1,21 @@
+[
+     {
+          "name": "warden-rec00001",
+          "id": "91e9c400ea38656102b463a67e21da8243f8101735f078ceea68cfba2fc9301e",
+          "driver": "bridge",
+          "network_interface": "podman1",
+          "created": "2026-12-18T05:05:21.074035112Z",
+          "subnets": [
+               {
+                    "subnet": "100.64.87.8/29",
+                    "gateway": "100.64.87.9"
+               }
+          ],
+          "ipv6_enabled": false,
+          "internal": false,
+          "dns_enabled": true,
+          "ipam_options": {
+               "driver": "host-local"
+          }
+     }
+]
