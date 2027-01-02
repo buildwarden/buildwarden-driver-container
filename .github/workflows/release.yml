@@ -8,8 +8,8 @@ name: release
 # everything in the network isolation image, pushes the images to
 # ghcr.io/buildwarden/holder and /netns under the release's own tag, and
 # publishes the files, that source among them.
-# vX.Y.Z-dev.N and vX.Y.Z-rc.N, on program/componentization, are pre-releases;
-# vX.Y.Z, on main, is a release; any other tag fails before anything is built.
+# vX.Y.Z-dev.N and vX.Y.Z-rc.N are pre-releases and vX.Y.Z is a release, all of a
+# commit on main; any other tag fails before anything is built.
 # Anyone with write access can push a pre-release's tag, and so publish one; the
 # repository's tag rules reserve vX.Y.Z.
 #

@@ -12,8 +12,7 @@ the order of the phases:
 - The seam specifications and their conformance suites:
   [`buildwarden/buildwarden-specs`](https://github.com/buildwarden/buildwarden-specs)
 
-Work lands on the program trunk, `program/componentization`, by merged pull
-requests only, and reaches `main` in the program's landing merge.
+Work lands on `main`, by merged pull requests only.
 
 ## Using it
 

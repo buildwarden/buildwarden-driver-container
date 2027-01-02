@@ -4,7 +4,7 @@ A tag makes a release, with no other approval. Push one tag at a time:
 
 | Tag | On | Published as | Who can push it |
 |---|---|---|---|
-| `vX.Y.Z-dev.N`, `vX.Y.Z-rc.N`, N from 1 | `program/componentization` | a GitHub pre-release, never marked latest | anyone with write access to this repository |
+| `vX.Y.Z-dev.N`, `vX.Y.Z-rc.N`, N from 1 | `main` | a GitHub pre-release, never marked latest | anyone with write access to this repository |
 | `vX.Y.Z` | `main` | a release | only whom the repository's rule `release tags reserved` lets by: an admin of the organization, and the one GitHub app it names |
 
 These are the relay's rules too. A second rule, `tags immutable`, lets nobody
@@ -76,11 +76,11 @@ access, then use **Re-run failed jobs**.
    all jobs**. It stops when Alpine has moved a package of the network isolation
    image since: move its pin first ("When Alpine has moved a package"). Alpine can
    still move between this and the tag.
-2. Tag that commit and push the tag, alone:
+2. Tag that commit, with an annotated tag, and push the tag, alone:
 
    ```sh
-   git tag v1.0.0-dev.2 <commit>
-   git push origin v1.0.0-dev.2
+   git tag -a -m <tag> <tag> <commit>
+   git push origin <tag>
    ```
 
 ## The source

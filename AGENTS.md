@@ -26,9 +26,8 @@ it imports at the release `go.mod` pins.
 
 ## Working here
 
-- `program/componentization` is the program trunk. It moves only by merged
-  pull requests: no agent pushes to it, force-pushes it or deletes it, and
-  the same holds for `main`. No agent creates a tag.
+- `main` is the trunk. It moves only by merged pull requests: no agent pushes
+  to it, force-pushes it or deletes it. No agent creates a tag.
 - Before pushing: `make lint` (and `GOOS=darwin make lint`, `GOOS=windows
   make lint` for the build-tagged files you touched) and `make test`. `make
   test` runs the contract's static tier against the driver, under each
